@@ -31,3 +31,8 @@ export function getPropertyApi(propertyToken: string): string {
 export function jsonHeaders(): Record<string, string> {
 	return {'Content-Type': 'application/json'};
 }
+
+/** POST a single page view, or a batch of up to 50. */
+export function ingestPageViewApi(): string {
+	return `${resolveApiBase()}/api/bloomsight/ingest/pageview`;
+}

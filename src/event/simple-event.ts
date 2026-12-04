@@ -14,7 +14,7 @@ export function resolveSimpleEvent(
 	label: string = ''
 ): void {
 
-	if (isBot()) config!.stopAll = true;
+	if (isBot() && config) config.stopAll = true;
 
 	if (!isProperConfigProvided) {
 		console.error('bloomsight.js: propertyToken, isDevelopmentMode are mandatory parameters');

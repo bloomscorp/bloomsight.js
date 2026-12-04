@@ -37,9 +37,29 @@ const NAME = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')
 // The runtime surface. `verify:exports` already proves these match the
 // declarations; this proves they survive packing, installing and loading.
 const EXPECTED = [
-	'EmailEngineTypeEnum', 'configureEmail', 'init', 'pageViewObserver',
-	'resolveDataEvent', 'resolveSimpleEvent', 'sendEmail'
+	'EmailEngineTypeEnum', 'configureEmail', 'init', 'pageView', 'pageViewObserver',
+	'resolveDataEvent', 'resolveSimpleEvent', 'sendEmail', 'setTrackingEnabled'
 ];
+
+// What a server-side render does with the package (0.12.0): every export is
+// called, in Node, where there is no `window`. Each must return quietly — and
+// must not send anything: Node has a global `fetch`, so it is replaced first
+// with one that records the attempt and fails the check.
+const SSR_PROBE = `
+const sent = [];
+globalThis.fetch = async (url) => { sent.push(String(url)); throw new Error('no network in this check'); };
+const m = require(${JSON.stringify(NAME)});
+const t = '65d72f0b5e990c6028790156';
+m.setTrackingEnabled(false); m.setTrackingEnabled(true);
+m.init({ propertyToken: t, isDevelopmentMode: false });
+m.init({ propertyToken: t, isDevelopmentMode: false, target: 'blooms-ai' });
+m.resolveSimpleEvent('65d735b122354c8ba6a489c2');
+m.resolveDataEvent('65d735b122354c8ba6a489c2', { a: 1 });
+m.pageViewObserver(); m.pageView(); m.pageView({ path: '/x', title: 'X' });
+m.configureEmail({ target: 'blooms-ai' });
+m.sendEmail('GMAIL', 'e', 't', 'o', new FormData(), () => {}, () => {});
+setTimeout(() => { if (sent.length) { console.error('sent: ' + sent.join(', ')); process.exit(1); } console.log('ok'); }, 2500);
+`;
 
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'bloomsight-verify-'));
@@ -87,6 +107,15 @@ try {
 			const detail = String(error.stderr || error.message).split('\n').filter(Boolean).slice(0, 3).join('\n    ');
 			console.error(`verify-package: ${label} FAILED to load the installed package:\n    ${detail}`);
 		}
+	}
+
+	try {
+		run(process.execPath, ['-e', SSR_PROBE], consumer);
+		console.log('verify-package: every export is a quiet no-op on the server (no window), and sends nothing');
+	} catch (error) {
+		failed = true;
+		const detail = String(error.stderr || error.message).split('\n').filter(Boolean).slice(0, 3).join('\n    ');
+		console.error(`verify-package: calling the exports on the server FAILED:\n    ${detail}`);
 	}
 } catch (error) {
 	failed = true;

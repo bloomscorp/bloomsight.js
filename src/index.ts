@@ -1,78 +1,53 @@
-import {initPlatform} from "./platform/platform";
-import {initUser} from "./user/user";
-import {initSession} from "./session/session";
-import {pageViewObserver as pageViewObserverB1} from "./event/page-view-event";
-import {IConfig} from "./configuration/interface/config";
-import {config, initConfig, isConfiguredProperly} from "./configuration/configuration";
+import {pageViewObserver as pageViewObserverB1, recordPageViewB1} from "./event/page-view-event";
+import {isTrackingEnabled} from "./configuration/tracking";
+import {init, setTrackingEnabled, whenStarted} from "./lifecycle";
 
 import {resolveSimpleEvent as resolveSimpleEventB1} from './event/simple-event';
 import {resolveDataEvent as resolveDataEventB1} from './event/data-event';
 import {sendEmail} from "./email/email";
 import {configureEmail} from "./email/email-config";
-import {validateProperty} from "./property/property";
-import {isBrowser, resolveHost} from "./utils/browser-api";
+import {isBrowser, resolveSegmentUrl} from "./utils/browser-api";
+import {captureNavigation, INavigation, IPageViewOptions} from "./event/navigation";
 
-import {initB2} from "./b2";
+import {pageViewObserverB2, recordPageViewB2} from "./b2";
 import {isBloomsAiTarget} from "./b2/config";
-import {resolveSimpleEventB2, resolveDataEventB2} from "./b2/event";
-import {debugLog} from "./b2/error";
+import {IB2EventContext, resolveSimpleEventB2, resolveDataEventB2} from "./b2/event";
 import {EmailEngineTypeEnum} from "./email/enums/emailEngineTypeEnum";
 
 /**
  * Two backends live in this library side by side:
  *
  *   B1 — the standalone Bloomsight server. Everything under `src/` except
- *        `src/b2/`. **Untouched**, and what you get by default.
+ *        `src/b2/`. What you get by default; its URLs, field names and flags
+ *        are unchanged.
  *   B2 — Bloomsight inside blooms.ai. Everything under `src/b2/`.
  *
  * The only thing that selects between them is `target` in the config. It is
  * absent by default, so bumping to this version and redeploying changes nothing
- * about how a project behaves; a project moves to blooms.ai only when someone
- * adds `target: 'blooms-ai'` to its `init()` call.
+ * about where a project's data goes; a project moves to blooms.ai only when
+ * someone adds `target: 'blooms-ai'` to its `init()` call.
  *
  * Email has its own switch, `configureEmail()` / `emailTarget`, independent of
  * `target` (src/email/email-config.ts).
  *
  * Each public function branches once, at call time rather than at load time,
  * because `initConfig()` has not run when this module is evaluated.
+ *
+ * Every public function is a safe no-op on the server (`typeof window ===
+ * 'undefined'`), and nothing here touches `window` while the module loads.
  */
 
-function initB1(): void {
-	validateProperty(config.propertyToken, resolveHost())
-		.then((isValid: boolean): void => {
-
-			if (!isValid) {
-				console.error(`bloomsight.js: propertyToken is not valid for ${resolveHost()}`);
-				config.stopAll = true;
-			} else {
-				config.stopAll = false;
-			}
-
-			initPlatform();
-			initUser();
-			initSession();
-		})
-		.catch((error: string): void => {
-			console.error(error)
-		})
-}
-
-function init(appConfig: IConfig): void {
-
-	if (!isConfiguredProperly(appConfig)) {
-		console.error('bloomsight.js: propertyToken, isDevelopmentMode are mandatory parameters');
-		return;
-	}
-
-	initConfig(appConfig);
-
-	if (isBloomsAiTarget()) initB2();
-	else initB1();
+function eventContext(): IB2EventContext {
+	return {occurredAt: Date.now(), url: resolveSegmentUrl()};
 }
 
 function resolveSimpleEvent(eventToken: string, label: string = ''): void {
-	if (isBloomsAiTarget()) resolveSimpleEventB2(eventToken, label);
-	else resolveSimpleEventB1(eventToken, label);
+	if (!isBrowser() || !isTrackingEnabled()) return;
+	const context: IB2EventContext = eventContext();
+	whenStarted((): void => {
+		if (isBloomsAiTarget()) resolveSimpleEventB2(eventToken, label, context);
+		else resolveSimpleEventB1(eventToken, label);
+	});
 }
 
 function resolveDataEvent(
@@ -80,21 +55,41 @@ function resolveDataEvent(
 	eventData: { [key: string]: any },
 	label: string = ''
 ): void {
-	if (isBloomsAiTarget()) resolveDataEventB2(eventToken, eventData, label);
-	else resolveDataEventB1(eventToken, eventData, label);
+	if (!isBrowser() || !isTrackingEnabled()) return;
+	const context: IB2EventContext = eventContext();
+	whenStarted((): void => {
+		if (isBloomsAiTarget()) resolveDataEventB2(eventToken, eventData, label, context);
+		else resolveDataEventB1(eventToken, eventData, label);
+	});
 }
 
 /**
- * blooms.ai has no page-view endpoint, so under B2 this is a no-op rather than
- * an error. `ngx-bloomsight` wires it to router `NavigationEnd` automatically,
- * and that must keep working untouched for a migrated project.
+ * Call on every navigation (ngx-bloomsight wires it to the router). The page
+ * is recorded once the visitor has stayed 2 seconds; a newer navigation
+ * cancels a view still waiting. Under `target: 'blooms-ai'` it posts to
+ * blooms.ai — before 0.12.0 it was a no-op there.
  */
 function pageViewObserver(): void {
-	if (isBloomsAiTarget()) {
-		debugLog('page views are not collected on blooms.ai; pageViewObserver() is a no-op');
-		return;
-	}
-	pageViewObserverB1();
+	if (!isBrowser() || !isTrackingEnabled()) return;
+	const navigation: INavigation = captureNavigation();
+	whenStarted((): void => {
+		if (isBloomsAiTarget()) pageViewObserverB2(navigation);
+		else pageViewObserverB1(navigation);
+	});
+}
+
+/**
+ * Record one page view now, with no dwell — for a page the router does not
+ * see (a step in a wizard, a modal), or under another path or title. Works on
+ * both targets: B1 receives its usual page-view payload.
+ */
+function pageView(options?: IPageViewOptions): void {
+	if (!isBrowser() || !isTrackingEnabled()) return;
+	const navigation: INavigation = captureNavigation(options || {});
+	whenStarted((): void => {
+		if (isBloomsAiTarget()) recordPageViewB2(navigation);
+		else recordPageViewB1(navigation);
+	});
 }
 
 if (isBrowser()) {
@@ -104,6 +99,10 @@ if (isBrowser()) {
 	(window as any).pageViewObserver = pageViewObserver;
 	(window as any).sendEmail = sendEmail;
 	(window as any).configureEmail = configureEmail;
+	// New in 0.12.0. Generic names, so a global the site already defines is
+	// left alone rather than overwritten.
+	if (typeof (window as any).pageView === 'undefined') (window as any).pageView = pageView;
+	if (typeof (window as any).setTrackingEnabled === 'undefined') (window as any).setTrackingEnabled = setTrackingEnabled;
 }
 
 /**
@@ -130,6 +129,8 @@ export {
 	resolveSimpleEvent,
 	resolveDataEvent,
 	pageViewObserver,
+	pageView,
+	setTrackingEnabled,
 	sendEmail,
 	configureEmail,
 	EmailEngineTypeEnum
@@ -139,3 +140,4 @@ export type {IConfig} from "./configuration/interface/config";
 export type {IBloomsightError} from "./b2/error";
 export type {EmailEngineType} from "./email/enums/emailEngineTypeEnum";
 export type {IEmailConfig, EmailTarget} from "./email/email-config";
+export type {IPageViewOptions} from "./event/navigation";

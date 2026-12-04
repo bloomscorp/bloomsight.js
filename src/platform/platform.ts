@@ -2,16 +2,24 @@ import {IBrowser} from "./constant/browser";
 import {IOperatingSystem} from "./constant/operating-system";
 import {IDevice} from "./constant/device";
 import {isDevelopmentMode} from "../configuration/configuration";
-import {resolveDocument, resolveUserAgent, resolveWindow} from "../utils/browser-api";
+import {isBrowser, resolveUserAgent} from "../utils/browser-api";
 
 // Captured once, at module load. The exported detectors take an optional user
 // agent so they can be tested against real strings rather than whatever browser
 // happens to be running them — the same shape as `isBot(agent?)` in
 // src/utils/bot-handler.ts. Passing nothing uses the live one, so no call site
 // changes.
+//
+// `resolveUserAgent()` is '' on the server. Nothing else here touches `window`,
+// `document`, `matchMedia` or `screen` at import time, or at all outside a
+// browser: before 0.12.0 this module aliased `window`/`document` to `{}` on the
+// server and then called `window.matchMedia(...)` on it, so `resolveDevice()` or
+// `isDesktopModeEnabled()` crashed any server-side render that reached them.
 const _userAgent: string = resolveUserAgent();
-const window: Window = resolveWindow();
-const document: Document = resolveDocument();
+
+function hasTouchEnd(): boolean {
+	return isBrowser() && 'ontouchend' in document;
+}
 
 
 export function initPlatform(): void {
@@ -84,7 +92,7 @@ export function resolveOS(agent: string = _userAgent): IOperatingSystem {
 		case /iPhone|iPad|iPod/i.test(ua):
 			return IOperatingSystem.iOS
 		case /Mac OS/i.test(ua):
-			return /iPad|Macintosh/.test(ua) && document && 'ontouchend' in document
+			return /iPad|Macintosh/.test(ua) && hasTouchEnd()
 				? IOperatingSystem.iOS
 				: IOperatingSystem.MacOS;
 		case /Linux/i.test(ua) && !/Android/i.test(ua):
@@ -94,33 +102,58 @@ export function resolveOS(agent: string = _userAgent): IOperatingSystem {
 	}
 }
 
-function isWebView(): boolean {
-
-	const userAgentCheck: boolean = !!_userAgent.match(new RegExp(
-		'(WebView|(iPhone|iPod|iPad)(?!.*Safari)|Android.*(;\\s+wv|Version/\\d.\\d\\s+Chrome/\\d+(\\.0){3})|Linux; U; Android)', 'ig')
-	);
-
-	const featureCheck: boolean = window.matchMedia('(display-mode: standalone)').matches ||
-		(typeof (window.navigator as any)?.standalone !== 'undefined' && (window.navigator as any)?.standalone) ||
-		document?.referrer?.startsWith('android-app://') ||
-		document?.referrer?.startsWith('ios-app://');
-
-	const missingFeatureCheck: boolean = typeof (window.navigator as any)?.userAgentData?.platform === 'undefined';
-
-
-	return userAgentCheck || featureCheck || missingFeatureCheck;
+/** What the page, not the user agent, says about being inside an app. */
+export interface IWebViewSignals {
+	/** Running as an installed app: `display-mode: standalone`, or iOS `navigator.standalone`. */
+	standalone: boolean;
+	/** Opened by an app: an `android-app://` or `ios-app://` referrer. */
+	appReferrer: boolean;
 }
 
-export function resolveDevice(): IDevice {
+function readWebViewSignals(): IWebViewSignals {
+	if (!isBrowser()) return {standalone: false, appReferrer: false};
 
-	if (isWebView()) return IDevice.WebView;
+	let standalone: boolean = false;
+	try {
+		standalone = typeof window.matchMedia === 'function'
+			&& window.matchMedia('(display-mode: standalone)').matches;
+	} catch {
+		standalone = false;
+	}
+	if ((window.navigator as any)?.standalone === true) standalone = true;
+
+	const referrer: string = (typeof document.referrer === 'string' && document.referrer) || '';
+
+	return {
+		standalone,
+		appReferrer: referrer.startsWith('android-app://') || referrer.startsWith('ios-app://'),
+	};
+}
+
+const WEBVIEW_USER_AGENT: RegExp =
+	/(WebView|(iPhone|iPod|iPad)(?!.*Safari)|Android.*(;\s+wv|Version\/\d.\d\s+Chrome\/\d+(\.0){3})|Linux; U; Android)/i;
+
+/**
+ * Before 0.12.0 this also returned true whenever `navigator.userAgentData` was
+ * missing. Only Chromium has that API, and only on HTTPS — so every Firefox and
+ * Safari visitor, and every Chrome visitor on plain HTTP, was reported as
+ * `WebView`. The user agent and the two page signals are what identify one.
+ */
+export function isWebView(agent: string = _userAgent, signals?: IWebViewSignals): boolean {
+	const page: IWebViewSignals = signals ?? readWebViewSignals();
+	return WEBVIEW_USER_AGENT.test(agent) || page.standalone || page.appReferrer;
+}
+
+export function resolveDevice(agent: string = _userAgent): IDevice {
+
+	if (isWebView(agent)) return IDevice.WebView;
 
 	if (
-		/iPad/i.test(_userAgent) ||
-		(/Macintosh/.test(_userAgent) && document && 'ontouchend' in document)
+		/iPad/i.test(agent) ||
+		(/Macintosh/.test(agent) && hasTouchEnd())
 	) return IDevice.Tablet;
 
-	if (/Mobile|iPhone|Android|BlackBerry|IEMobile|Kindle|Silk-Accelerated|hpw|webOS/i.test(_userAgent)) {
+	if (/Mobile|iPhone|Android|BlackBerry|IEMobile|Kindle|Silk-Accelerated|hpw|webOS/i.test(agent)) {
 		return IDevice.Mobile;
 	}
 
@@ -128,5 +161,10 @@ export function resolveDevice(): IDevice {
 }
 
 export function isDesktopModeEnabled(): boolean {
-	return window.innerWidth > window.screen.availWidth;
+	if (!isBrowser()) return false;
+	try {
+		return window.innerWidth > window.screen.availWidth;
+	} catch {
+		return false;
+	}
 }

@@ -3,7 +3,7 @@ import {resolveCity, resolveCountry, resolveIPAddress, resolveRegion} from "../l
 import {isDevelopmentMode} from "../configuration/configuration";
 import {transferEmail} from "../transmission/email-transmission";
 import {ITransmissionResponse} from "../transmission/interface/transmission-response";
-import {resolveSegmentUrl} from "../utils/browser-api";
+import {isBrowser, resolveSegmentUrl} from "../utils/browser-api";
 import {EmailEngineType} from "./enums/emailEngineTypeEnum";
 import {isEmailOnBloomsAi} from "./email-config";
 import {transferEmailB2} from "../b2/email";
@@ -17,6 +17,10 @@ export function sendEmail(
 	onSuccess: () => void,
 	onError: () => void
 ): void {
+
+	// Nothing is sent from a server render; before 0.12.0 this crashed there,
+	// in `resolveDevice()`.
+	if (!isBrowser()) return;
 
 	let payload: FormData = new FormData();
 

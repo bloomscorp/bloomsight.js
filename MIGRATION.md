@@ -94,10 +94,10 @@ That is the whole change. The property token stays the same, and
 server whatever `target` says. Email has its own switch, `configureEmail()`
 (below), so the two move independently.
 
-**Page views are not collected.** blooms.ai has no page-view endpoint, so
-`pageViewObserver()` is a no-op under B2 rather than an error — ngx-bloomsight
-1.6.0's automatic `NavigationEnd` wiring keeps working untouched, and 2.0.0 does
-not watch the router at all under `target: 'blooms-ai'`.
+**Page views are collected from 0.12.0.** Up to 0.11, `pageViewObserver()`
+was a no-op under B2 because blooms.ai had no page-view endpoint, so a migrated
+site lost its page views. See
+[0.11 → 0.12: moving page views to blooms.ai](#011--012-moving-page-views-to-bloomsai).
 
 **Events carry more.** B2 sends `occurredAt` (when the event happened, not when
 it arrived) and a real `sessionId`, instead of B1's `newSession` boolean.
@@ -108,7 +108,9 @@ never calls `/service/get-my-ip` — one fewer request per session, and better
 data.
 
 **Beacons survive navigation.** B2 sends with `keepalive: true`, so an event
-fired from a link that navigates away is no longer cancelled.
+fired from a link that navigates away is no longer cancelled. From 0.12.0 it
+also batches, retries, and hands whatever is still waiting to
+`navigator.sendBeacon` when the page is closed (below).
 
 **The bot check no longer latches.** B1 sets `config.stopAll = true` the first
 time it sees a bot user agent, which disables tracking for the rest of the page.
@@ -127,6 +129,118 @@ every beacon against the website's allowed origins anyway, so it is the authorit
 — and a client-side kill switch on information the client cannot be trusted about
 only makes mistakes harder to diagnose.
 
+## 0.11 → 0.12: moving page views to blooms.ai
+
+blooms.ai has a page-view endpoint now (blooms.ai
+documentation/bloomsight/page-views.md), and 0.12.0 sends to it. **For a site
+already on `target: 'blooms-ai'`, the upgrade is the migration:** bump the
+version, and page views start arriving. Nothing else in the site changes.
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/@bloomscorp/bloomsight.js@0.12.0/umd/production.js"></script>
+```
+
+```
+npm install @bloomscorp/bloomsight.js@^0.12.0
+```
+
+A site still on B1 (no `target`) keeps sending page views to the standalone
+server, to the same URL with the same fields. It moves with events, when
+`target: 'blooms-ai'` is added, as in Step 2.
+
+### Order of work
+
+1. **blooms.ai first.** The page-view endpoint and its report must be live on
+   the blooms.ai the site points at (`apiBase`, default production). If the
+   site's events already go there, the website and its allowed origins are set
+   up already. Page views use the same check.
+2. **Bump one site** to 0.12.0 and watch the website's page-view report. Use
+   `debug: true` or `onError` to see failures.
+3. **Then the rest.** No `init()` change is needed for any of them.
+
+To roll back page views alone, pin the site to 0.11.0 again. Events keep going
+to blooms.ai either way.
+
+### What is sent
+
+`POST {apiBase}/api/bloomsight/ingest/pageview`, one view or a batch
+`{property, pageViews: [...]}` of up to 50:
+
+| Field | Value |
+|---|---|
+| `property` | the property token |
+| `url` | the full `location.href` (B1 sends only the path, as `url`) |
+| `path` | `location.pathname`, or the `path` given to `pageView()` |
+| `title` | `document.title`, or the `title` given to `pageView()` |
+| `referrer` | `document.referrer` for the first view of the page load, then the previous in-app URL |
+| `utmSource` `utmMedium` `utmCampaign` `utmTerm` `utmContent` | from the query string |
+| `userId`, `sessionId` | the visitor id (`bs-user-token`) and the B2 session id |
+| `occurredAt` | when the navigation happened (ISO 8601) |
+| `newUser` `returningUser` `newSession` `debounce` | the same meanings as B1 |
+| `browserName` `browserVersion` `osName` `deviceType` `isDesktopModeEnabled` | as for events |
+
+IP and location are not sent; blooms.ai derives them from the request, as it
+does for events. `stopPageViewEvent` and `stopAll` still turn page views off.
+
+blooms.ai derives `path` from `url`. To record a virtual page,
+`pageView({path})` therefore also sets `url` to that path on the site's origin.
+
+### The calls
+
+- **`pageViewObserver()`**, unchanged. Call it on every navigation;
+  ngx-bloomsight does this for you. The view is recorded after the visitor has
+  stayed **2 seconds**. A newer navigation cancels a view still waiting, and the
+  page is captured at the moment of navigation. Up to 0.11, clicking quickly
+  through three pages sent three views, all of the last page.
+- **`pageView({path?, title?})`**, new. Records one view **now**, with no
+  dwell. It is for pages the router does not see, such as a step in a wizard or
+  a modal, or for recording under another path or title. It works on B1 too.
+
+### Delivery
+
+Events and page views share a queue. Calls made close together go as one
+request. A failure that is not the server's final answer (network, 408, 429,
+5xx, rate-limited) is retried twice more, after 1 s and 2 s. At most 50 items
+wait. On `pagehide`, or when the page goes hidden, they go by
+`navigator.sendBeacon` as a text/plain JSON body (no CORS preflight).
+`onError` is called once per item the queue finally gives up on, with the
+server's code. `QUEUE_FULL` means items were dropped because more than 50 were
+waiting.
+
+Calls made **before `init()`** used to be lost. Now up to 50 are held and sent
+once `init()` runs, each with the time and page it was made on.
+
+### Sessions
+
+The B2 `sessionId` now follows the 30-minute inactivity session that also
+drives `newSession`. A new id is made when that session resets, and it is shared
+by the visitor's tabs (new localStorage key `bs2-session-shared`). Up to 0.11
+the id lasted as long as the tab, so the two could disagree. Stored ids, visitor
+and session, are kept across the upgrade.
+
+### Consent
+
+`setTrackingEnabled(false)` stops all recording and sending, and discards
+anything waiting. Called **before** `init()`, it also keeps `init()` from
+writing the visitor id or making any request until `setTrackingEnabled(true)`.
+It is not remembered between page loads. Read the visitor's choice from your
+own consent store and call it before `init()` on each page. Email
+(`sendEmail`) is not affected.
+
+```js
+setTrackingEnabled(hasAnalyticsConsent());
+init({ propertyToken: '…', isDevelopmentMode: false, target: 'blooms-ai' });
+```
+
+### Also fixed in 0.12, on both targets
+
+The B1 UTM parser dropped the first parameter. B1's `referredUrl` was always
+empty after the first view. A site's own `stopAll: true` was overwritten by
+`init()`. A second `init()` re-added listeners and recounted the tab. The bot
+check threw on Safari < 16.4. Storage errors could break the host page. Most
+Firefox and Safari visitors were reported as `WebView`. Server-side rendering
+crashed. CHANGELOG.md lists them all.
+
 ## Codes you are likely to see in `onError`
 
 | Code | Meaning |
@@ -137,7 +251,8 @@ only makes mistakes harder to diagnose.
 | `EVENT_ARCHIVED` | The event was archived and no longer accepts data |
 | `PROPERTY_HOST_MISMATCH` | Advisory. The page is on a host this website is not registered for |
 | `PROPERTY_PAUSED` | Advisory. The website is paused, so nothing is stored |
-| `NETWORK_FAILURE` / `BAD_RESPONSE` | Could not reach blooms.ai, or it did not return JSON |
+| `NETWORK_FAILURE` / `BAD_RESPONSE` | Could not reach blooms.ai, or it did not return JSON (after the retries, for events and page views) |
+| `QUEUE_FULL` | More than 50 events / page views were waiting to be sent, so the oldest was dropped |
 
 ## Moving email
 
@@ -189,7 +304,7 @@ The standalone server retires only when nothing deployed points at it.
 `target`, the library must behave exactly as B1 did.** It asserts both halves —
 default traffic goes to the B1 host with B1's field names, and
 `target: 'blooms-ai'` goes to the native blooms.ai endpoints with B2's — plus the
-payload differences, the `apiBase` override, the page-view no-op, and that
+payload differences, the `apiBase` override, B2 page views, and that
 `target` alone leaves email on B1.
 
 `test/email/email-target.spec.ts` does the same for email: with no setting it
@@ -198,6 +313,11 @@ it to blooms.ai without `init()`, and does not move events. `init`'s
 `emailTarget` works, and `configureEmail()` beats it. It also covers success
 and failure callbacks, `onError`, `apiBase` and `logOnly`.
 
+0.12.0 adds `test/b2/pageview.spec.ts`, `test/b2/transport.spec.ts`,
+`test/b2/session.spec.ts`, `test/b1/page-view.spec.ts`, `test/core/*` and
+`test/utils/storage.spec.ts`, and `test/ssr/ssr.spec.ts`, which runs in plain
+Node (the `ssr` project in `vitest.workspace.ts`).
+
 ```
-npx vitest run test/b2/target-routing.spec.ts
+npx vitest run --project browser test/b2/target-routing.spec.ts
 ```

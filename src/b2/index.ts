@@ -15,9 +15,9 @@
  */
 import {initPlatform} from '../platform/platform';
 import {initUser} from '../user/user';
-import {initSession} from '../session/session';
+import {initSession, onSessionReset} from '../session/session';
 import {config, resolvePropertyToken} from '../configuration/configuration';
-import {initB2Session} from './session';
+import {initB2Session, rotateB2Session} from './session';
 import {inspectProperty} from './property';
 import {debugLog} from './error';
 import {resolveApiBase} from './config';
@@ -26,6 +26,9 @@ export function initB2(): void {
 
 	initPlatform();
 	initUser();
+	// Registered before `initSession()`, which may itself reset an expired
+	// session — that reset must start a new B2 session id too.
+	onSessionReset(rotateB2Session);
 	initSession();
 	initB2Session();
 
@@ -37,10 +40,14 @@ export function initB2(): void {
 		.catch((): void => { /* inspectProperty reports its own failures */ });
 
 	// B1 sets this from its property check. B2 has no client-side kill switch,
-	// so make the state explicit rather than leaving it undefined.
-	if (config) config.stopAll = false;
+	// so make the state explicit rather than leaving it undefined — but a site
+	// that set `stopAll: true` itself keeps it (before 0.12.0 this line reset
+	// it to false, so `stopAll` did nothing at all under B2).
+	if (config) config.stopAll = config.stopAll === true;
 }
 
 export {resolveSimpleEventB2, resolveDataEventB2} from './event';
+export {pageViewObserverB2, recordPageViewB2, cancelPendingPageViewB2} from './pageview';
+export {clearQueue} from './queue';
 export {isBloomsAiTarget} from './config';
 export type {IBloomsightError} from './error';

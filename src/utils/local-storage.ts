@@ -1,32 +1,31 @@
-import {isBrowser} from "./browser-api";
+import {createSafeStore, ISafeStore} from "./safe-storage";
+
+// Every access is guarded (src/utils/safe-storage.ts): a blocked or full
+// localStorage degrades to memory instead of throwing into the host page.
+const store: ISafeStore = createSafeStore('localStorage');
 
 export function storeInLocalStore(key: string, value: string): void {
-	if (!isBrowser()) return;
-	localStorage.setItem(key, value);
+	store.set(key, value);
 }
 
 export function retrieveFromLocalStore(key: string): string {
-	if (!isBrowser()) return '';
-
-	const value: string | null = localStorage.getItem(key);
-	return (value === null) ? '' : value;
+	return store.get(key);
 }
 
 export function hasKeyInLocalStore(key: string): boolean {
-	if (!isBrowser()) return false;
-
-	const value: string | null = localStorage.getItem(key);
-	return value !== null;
+	return store.has(key);
 }
 
 export function removeKeyFromLocalStore(key: string) {
-	if (!isBrowser()) return;
 	if (!hasKeyInLocalStore(key)) return;
-
-	localStorage.removeItem(key);
+	store.remove(key);
 }
 
 export function clearLocalStore(): void {
-	if (!isBrowser()) return;
-	localStorage.clear();
+	store.clear();
+}
+
+/** Test seam: the in-memory fallback is module state. */
+export function resetLocalStoreFallback(): void {
+	store.resetMemory();
 }

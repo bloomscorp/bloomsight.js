@@ -23,9 +23,17 @@ import {isNewUser, resolveUserId} from '../user/user';
 import {retrieveEventList, storeEventList} from '../event/event';
 import {resolveSegmentUrl} from '../utils/browser-api';
 import {resolveSessionId} from './session';
-import {ingestEventApi, jsonHeaders} from './request-mapper';
-import {postJson} from './transmission';
+import {enqueue} from './queue';
 import {debugLog, reportError} from './error';
+
+/**
+ * What an event call knew when it was made. Calls made before `init()` are
+ * held and sent afterwards (src/index.ts); this keeps their time and page.
+ */
+export interface IB2EventContext {
+	occurredAt: number;
+	url: string;
+}
 
 export interface IB2EventPayload {
 	property: string;
@@ -45,22 +53,19 @@ export interface IB2EventPayload {
 	data?: {[key: string]: unknown};
 }
 
-interface IB2IngestResult {
-	accepted?: number;
-	rejected?: unknown[];
-	warnings?: unknown[];
-	overQuota?: boolean;
-}
-
-function buildPayload(eventToken: string, data?: {[key: string]: unknown}): IB2EventPayload {
+function buildPayload(
+	eventToken: string,
+	data?: {[key: string]: unknown},
+	context?: IB2EventContext
+): IB2EventPayload {
 
 	const payload: IB2EventPayload = {
 		property: resolvePropertyToken(),
 		eventToken,
 		userId: resolveUserId(),
 		sessionId: resolveSessionId(),
-		occurredAt: new Date().toISOString(),
-		url: resolveSegmentUrl() || '',
+		occurredAt: new Date(context ? context.occurredAt : Date.now()).toISOString(),
+		url: (context ? context.url : resolveSegmentUrl()) || '',
 		browserName: resolveBrowser(),
 		browserVersion: resolveBrowserVersion(),
 		osName: resolveOS(),
@@ -126,41 +131,23 @@ function shouldSend(eventToken: string, disabledFlag: boolean | undefined, what:
 	return true;
 }
 
+/** Into the delivery queue (./queue.ts): batched, retried, flushed on page exit. */
 function send(payload: IB2EventPayload): void {
-
 	debugLog('event payload', payload);
-
-	postJson<IB2IngestResult>(ingestEventApi(), payload, jsonHeaders(), {eventToken: payload.eventToken})
-		.then((result): void => {
-			if (!result.ok) return;   // already reported by the transport
-
-			const data: IB2IngestResult | undefined = result.body?.data;
-
-			// The server accepts a payload whose metadata contains keys the event
-			// never declared, and tells us about them rather than failing. Worth
-			// surfacing: it almost always means a typo in a key name.
-			if (data?.warnings?.length) {
-				debugLog('ingest warnings', data.warnings);
-			}
-
-			if (data?.overQuota) {
-				debugLog('this project is over its monthly event allowance; events are still being collected');
-			}
-
-			debugLog(`event ${payload.eventToken} accepted`);
-		});
+	enqueue('event', payload as unknown as {property: string; eventToken: string});
 }
 
-export function resolveSimpleEventB2(eventToken: string, _label: string = ''): void {
+export function resolveSimpleEventB2(eventToken: string, _label: string = '', context?: IB2EventContext): void {
 	if (!shouldSend(eventToken, config?.stopSimpleEvent, 'simple event')) return;
-	send(buildPayload(eventToken));
+	send(buildPayload(eventToken, undefined, context));
 }
 
 export function resolveDataEventB2(
 	eventToken: string,
 	eventData: {[key: string]: unknown},
-	_label: string = ''
+	_label: string = '',
+	context?: IB2EventContext
 ): void {
 	if (!shouldSend(eventToken, config?.stopDataEvent, 'data event')) return;
-	send(buildPayload(eventToken, eventData || {}));
+	send(buildPayload(eventToken, eventData || {}, context));
 }

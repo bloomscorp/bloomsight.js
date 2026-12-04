@@ -12,6 +12,7 @@ const defaultConfig: Partial<IConfig> = {
 }
 
 export function isConfiguredProperly(appConfig: any): boolean {
+	if (!appConfig || typeof appConfig !== 'object') return false;
 	return (
 		(appConfig.hasOwnProperty('propertyToken') && appConfig.propertyToken != '') &&
 		appConfig.hasOwnProperty('isDevelopmentMode')
@@ -33,4 +34,10 @@ export function resolvePropertyToken(): string {
 
 export function isDevelopmentMode(): boolean {
 	return config ? config.isDevelopmentMode : false;
+}
+
+/** Test seam: configuration is module state. */
+export function resetConfigForTests(): void {
+	config = undefined as unknown as IConfig;
+	isProperConfigProvided = false;
 }

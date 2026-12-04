@@ -1,7 +1,7 @@
 import {removeKeyFromLocalStore, retrieveFromLocalStore, storeInLocalStore} from "../utils/local-storage";
 import {retrieveFromSessionStore, storeInSessionStore} from "../utils/session-storage";
 import {storeEventList} from "../event/event";
-import {resolveWindow} from "../utils/browser-api";
+import {isBrowser, resolveWindow} from "../utils/browser-api";
 
 
 const SESSION_LAST_ACTIVITY_KEY: string = "bs-session-last-activity";
@@ -14,7 +14,38 @@ export const SESSION_DEBOUNCE_TRACKER_KEY: string = "bs-debounce-tracked";
 
 export let isNewSession: boolean = false;
 
+// `init()` used to re-run all of this on every call: five more activity
+// listeners each time, and another `bs-active-tabs-count` increment for the
+// same tab. It now runs once per page load.
+let isSessionObserverStarted: boolean = false;
+
+// B2 keeps a real session id and must start a new one exactly when this
+// 30-minute inactivity session resets (src/b2/session.ts).
+let sessionResetListener: (() => void) | null = null;
+
+export function onSessionReset(listener: (() => void) | null): void {
+	sessionResetListener = listener;
+}
+
+/**
+ * Starts a new session if the current one has run out. For callers that are
+ * about to stamp something with the session — an event fired from a timer, or
+ * from a click whose handler runs before the window-level activity listener
+ * below, would otherwise carry the expired session.
+ *
+ * Does nothing until `initSession()` has run.
+ */
+export function refreshSessionIfExpired(): void {
+	if (!isSessionObserverStarted) return;
+	if (isSessionExpired()) resetSession();
+}
+
 export function initSession(): void {
+
+	// `resolveWindow()` is `{}` on the server, and `{}.addEventListener` is not
+	// a function — `?.` only guards against null.
+	if (!isBrowser() || isSessionObserverStarted) return;
+	isSessionObserverStarted = true;
 
 	const lastSessionEndingTimeInMilliseconds: number = retrieveSessionExpiry();
 
@@ -100,6 +131,21 @@ function resetSession(): void {
 	removeKeyFromLocalStore(SESSION_DEBOUNCE_TRACKER_KEY);
 	setSessionData();
 	isNewSession = true;
+
+	if (sessionResetListener) {
+		try {
+			sessionResetListener();
+		} catch {
+			/* a listener must never break session bookkeeping */
+		}
+	}
+}
+
+/** Test seam: lets a test start the observer again. Listeners already added stay. */
+export function resetSessionStateForTests(): void {
+	isSessionObserverStarted = false;
+	sessionResetListener = null;
+	isNewSession = false;
 }
 
 function retrieveLastSessionActivity(): number {

@@ -1,5 +1,6 @@
 import {describe, expect, test} from "vitest";
-import {resolveBrowser, resolveBrowserVersion, resolveDevice, resolveOS} from "../../src/platform/platform";
+import {afterEach} from "vitest";
+import {isDesktopModeEnabled, isWebView, resolveBrowser, resolveBrowserVersion, resolveDevice, resolveOS} from "../../src/platform/platform";
 import {IBrowser} from "../../src/platform/constant/browser";
 import {IOperatingSystem} from "../../src/platform/constant/operating-system";
 import {IDevice} from "../../src/platform/constant/device";
@@ -143,5 +144,51 @@ describe('resolveDevice', (): void => {
 	 */
 	test('returns a known device type for the current environment', (): void => {
 		expect(Object.values(IDevice)).toContain(resolveDevice());
+	});
+});
+
+describe('WebView detection (0.12.0)', (): void => {
+
+	/**
+	 * It used to return true whenever `navigator.userAgentData` was missing —
+	 * which it is in every Firefox and Safari, and in Chrome on plain HTTP — so
+	 * all of those visitors were reported as `WebView`.
+	 */
+	const NONE = {standalone: false, appReferrer: false};
+	const own = Object.getOwnPropertyDescriptor(navigator, 'userAgentData');
+
+	afterEach((): void => {
+		if (own) Object.defineProperty(navigator, 'userAgentData', own);
+		else delete (navigator as any).userAgentData;
+	});
+
+	test('Firefox and Safari, which have no userAgentData, are browsers, not WebViews', (): void => {
+		Object.defineProperty(navigator, 'userAgentData', {value: undefined, configurable: true});
+		expect(isWebView(UA.firefoxLinux, NONE)).toBe(false);
+		expect(isWebView(UA.safariMac, NONE)).toBe(false);
+		expect(isWebView(UA.safariIphone, NONE)).toBe(false);
+		expect(resolveDevice(UA.firefoxLinux)).not.toEqual(IDevice.WebView);
+		expect(resolveDevice(UA.safariIphone)).toEqual(IDevice.Mobile);
+		expect(resolveDevice(UA.chromeAndroid)).toEqual(IDevice.Mobile);
+	});
+
+	test('real WebViews are still detected from the user agent', (): void => {
+		expect(isWebView('Mozilla/5.0 (Linux; Android 13; Pixel 7; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.6367.82 Mobile Safari/537.36', NONE)).toBe(true);
+		expect(isWebView('Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/450.0]', NONE)).toBe(true);
+		expect(resolveDevice('Mozilla/5.0 (Linux; Android 13; Pixel 7; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.6367.82 Mobile Safari/537.36')).toEqual(IDevice.WebView);
+	});
+
+	test('an installed app or an app referrer counts', (): void => {
+		expect(isWebView(UA.chromeMac, {standalone: true, appReferrer: false})).toBe(true);
+		expect(isWebView(UA.chromeMac, {standalone: false, appReferrer: true})).toBe(true);
+	});
+
+	test('resolveDevice takes a user agent, like the other detectors', (): void => {
+		expect(resolveDevice(UA.chromeWindows)).toEqual(IDevice.Desktop);
+		expect(resolveDevice(navigator.userAgent)).toEqual(resolveDevice());
+	});
+
+	test('isDesktopModeEnabled returns a boolean', (): void => {
+		expect(typeof isDesktopModeEnabled()).toBe('boolean');
 	});
 });

@@ -1,3 +1,40 @@
+## What changed in 0.12.0
+
+Page views and events reach blooms.ai with no data loss, plus fixes to defects
+that affected every site. **The default target is still B1**, and B1's URLs,
+field names, flag meanings and storage keys are unchanged.
+
+### Features
+
+* **page views on blooms.ai.** Under `target: 'blooms-ai'`, `pageViewObserver()` now posts to `{apiBase}/api/bloomsight/ingest/pageview` (it was a no-op). It sends `url`, `path`, `title`, `referrer`, the five UTM fields, `userId`, `sessionId`, `occurredAt`, `newUser` / `returningUser` / `newSession` / `debounce` (B1's meanings), and the browser, OS and device fields. IP and location are derived by the server.
+* **`pageView(options?: {path?, title?})`**: record one page view now, with no dwell, optionally under another path or title. Works on both targets; B1 gets its usual payload.
+* **`setTrackingEnabled(enabled)`**: a consent / opt-out switch. While it is off, nothing is recorded or sent, anything waiting is discarded, and an `init()` made then does not touch storage or the network until tracking is turned on. Not persisted. Email is not affected.
+* **a delivery queue for blooms.ai.** Events and page views made close together go as one batch request (`{property, events: [...]}` / `{property, pageViews: [...]}`, at most 100 / 50 per request and 60 KB per body). Network failures, 408, 429, 5xx and blooms.ai's rate limiter are retried, at most 3 tries in all with 1 s / 2 s backoff. At most 50 items wait; past that the oldest is dropped and reported as `QUEUE_FULL`. On `pagehide` or when the page goes hidden, what is waiting goes by `navigator.sendBeacon` as a text/plain JSON body.
+* **calls made before `init()` are kept.** Up to 50 are held and sent once `init()` has started, each with the time and page it was made on (both targets). They used to be dropped.
+* the B2 `sessionId` now follows the 30-minute inactivity session: a new id exactly when that session resets, shared across the visitor's tabs (new key `bs2-session-shared`, localStorage). `bs2-session-id` is kept.
+* new visitor and session ids use `crypto.randomUUID()` where the browser has it. Ids already stored are kept.
+* `pageView` and `setTrackingEnabled` are window globals for script-tag sites, defined only where the site has no global of that name already.
+* `IPageViewOptions` type export.
+
+### Bug Fixes
+
+* **B1 UTM**: the first query parameter was lost (`new URLSearchParams(href)`), and that is nearly always `utm_source`. Hash routes (`/#/page?utm_source=…`) are now read too.
+* **B1 `referredUrl`** was empty after the first page view. It was read from `bs-start-url`, which nothing wrote. It is now the previous view's URL (`startUrl`, the key B1 has always written).
+* **page-view timer**: the 2-second timer was never cancelled and read the URL when it fired, so clicking through A → B → C quickly sent three views, all of C. The page is now captured at navigation, and a newer navigation cancels the view still waiting. Both targets.
+* **`stopAll: true`** set by a site was overwritten by `init()`: B1 reset it to false once the property check passed, and B2 always did.
+* **`init()` is idempotent.** Calling it again added five more activity listeners, counted the tab again in `bs-active-tabs-count`, and turned a new visitor into a returning one. A repeat with the same settings now does nothing. One with different settings applies them without redoing that work.
+* **bot check on Safari < 16.4**: five patterns used regex lookbehind, so building the expression threw a `SyntaxError` on every event there. They are rewritten without lookbehind and give the same results (checked against the old expression in the tests). The expression is compiled once instead of on every call.
+* **storage**: every `localStorage` / `sessionStorage` access, and the `JSON.parse` of `bs-event-list`, could throw (private mode, sandboxed iframes, blocked site data, full quota, a corrupted value). They are now guarded, with an in-memory fallback for keys that could not be written. `removeKeyFromSessionStore` checked the key in localStorage.
+* **WebView detection**: any browser without `navigator.userAgentData` counted as a WebView, so most Firefox and Safari visitors, and Chrome on plain HTTP, were reported as `WebView`.
+* **server-side rendering**: `resolveDevice()`, `isDesktopModeEnabled()`, `initSession()` and `sendEmail()` crashed outside a browser. Every public function is now a no-op when `typeof window === 'undefined'`, and nothing reads `window` / `document` / `matchMedia` / `screen` at import.
+* B1's bot latch (`config.stopAll = true`) threw a `TypeError` when an event fired before `init()`.
+
+### Tests and gates
+
+* new specs for every item above, with `fetch` and `sendBeacon` stubbed. Nothing reaches a server.
+* `vitest.workspace.ts`: the browser project runs one file at a time (all spec iframes share one origin's storage), and a new `ssr` project runs `test/ssr` in plain Node.
+* `verify:package` expects the two new exports and calls every export in Node to check it is a server-side no-op. `verify:umd` checks the new globals and B2 page views from the built bundle.
+
 
 
 # [0.11.0](https://github.com/bloomscorp/bloomsight.js/compare/v0.10.0...v0.11.0) (2026-11-12)

@@ -6,9 +6,23 @@ const USER_ID_KEY: string = "bs-user-token";
 
 export let isNewUser: boolean = false;
 let activeUserId: string = '';
+let isUserInitialised: boolean = false;
 
+/**
+ * Once per page load. A second `init()` used to run this again, find the id it
+ * had just written, and flip a brand-new visitor's `isNewUser` to false.
+ */
 export function initUser(): void {
+	if (isUserInitialised) return;
+	isUserInitialised = true;
 	initUserId();
+}
+
+/** Test seam. */
+export function resetUserStateForTests(): void {
+	isUserInitialised = false;
+	activeUserId = '';
+	isNewUser = false;
 }
 
 function initUserId(): void {

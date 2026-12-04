@@ -1,33 +1,33 @@
-import {isBrowser} from "./browser-api";
-import {hasKeyInLocalStore} from "./local-storage";
+import {createSafeStore, ISafeStore} from "./safe-storage";
+
+// Every access is guarded (src/utils/safe-storage.ts): a blocked
+// sessionStorage degrades to memory instead of throwing into the host page.
+const store: ISafeStore = createSafeStore('sessionStorage');
 
 export function storeInSessionStore(key: string, value: string): void {
-	if (!isBrowser()) return;
-	sessionStorage.setItem(key, value);
+	store.set(key, value);
 }
 
 export function retrieveFromSessionStore(key: string): string {
-	if (!isBrowser()) return '';
-
-	const value: string | null = sessionStorage.getItem(key);
-	return (value === null) ? '' : value;
+	return store.get(key);
 }
 
 export function hasKeyInSessionStore(key: string): boolean {
-	if (!isBrowser()) return false;
-
-	const value: string | null = sessionStorage.getItem(key);
-	return value !== null;
+	return store.has(key);
 }
 
 export function removeKeyFromSessionStore(key: string) {
-	if (!isBrowser()) return;
-	if (!hasKeyInLocalStore(key)) return;
-
-	sessionStorage.removeItem(key);
+	// Before 0.12.0 this checked the key in *localStorage*, so it removed
+	// nothing unless both stores happened to hold the same key.
+	if (!hasKeyInSessionStore(key)) return;
+	store.remove(key);
 }
 
 export function clearSessionStore(): void {
-	if (!isBrowser()) return;
-	sessionStorage.clear();
+	store.clear();
+}
+
+/** Test seam: the in-memory fallback is module state. */
+export function resetSessionStoreFallback(): void {
+	store.resetMemory();
 }

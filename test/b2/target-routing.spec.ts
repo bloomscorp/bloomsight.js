@@ -248,15 +248,22 @@ describe("with target 'blooms-ai', events go to B2", (): void => {
 		expect(eventCalls()[0]!.url).toBe('https://staging.example.test/api/bloomsight/ingest/event');
 	});
 
-	test('pageViewObserver is a no-op, not an error', async (): Promise<void> => {
+	// Before 0.12.0 this was a no-op under B2 and every migrated site lost its
+	// page views. test/b2/pageview.spec.ts covers the payload in detail.
+	test('pageViewObserver posts to the native page-view endpoint after the dwell', async (): Promise<void> => {
 		b2();
 		await flush();
 		calls = [];
 
 		expect((): void => sdk.pageViewObserver()).not.toThrow();
-		// B1 waits 2s before its page-view fetch; wait past it.
+		await flush();
+		expect(eventCalls()).toHaveLength(0);                 // still dwelling
 		await new Promise(r => setTimeout(r, 2300));
-		expect(calls.length).toBe(0);
+		const posts = eventCalls();
+		expect(posts).toHaveLength(1);
+		expect(posts[0]!.url).toBe(`https://${B2_DEFAULT_HOST}/api/bloomsight/ingest/pageview`);
+		expect(posts[0]!.body.url).toBe(window.location.href);
+		expect(calls.some(c => c.url.includes(B1_HOST))).toBe(false);
 	}, 10000);
 
 	test('email still goes to B1 even with the flag on', (): void => {
