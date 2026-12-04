@@ -1,3 +1,12 @@
+
+
+# [0.12.0](https://github.com/bloomscorp/bloomsight.js/compare/v0.11.0...v0.12.0) (2026-12-04)
+
+
+### Features
+
+* page views on blooms.ai, delivery queue and consent switch ([ba14c68](https://github.com/bloomscorp/bloomsight.js/commit/ba14c6882f5949842ffef65326dbe09d769d1ff5))
+
 ## What changed in 0.12.0
 
 Page views and events reach blooms.ai with no data loss, plus fixes to defects
