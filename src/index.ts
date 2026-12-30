@@ -9,7 +9,7 @@ import {configureEmail} from "./email/email-config";
 import {isBrowser, resolveSegmentUrl} from "./utils/browser-api";
 import {captureNavigation, INavigation, IPageViewOptions} from "./event/navigation";
 
-import {pageViewObserverB2, recordPageViewB2} from "./b2";
+import {identifyB2, pageViewObserverB2, recordPageViewB2} from "./b2";
 import {isBloomsAiTarget} from "./b2/config";
 import {IB2EventContext, resolveSimpleEventB2, resolveDataEventB2} from "./b2/event";
 import {EmailEngineTypeEnum} from "./email/enums/emailEngineTypeEnum";
@@ -92,6 +92,19 @@ function pageView(options?: IPageViewOptions): void {
 	});
 }
 
+/**
+ * 👣 Visitor journeys (0.13.0): after a visitor signs in, pass your own opaque
+ * user id so their visits on phone and laptop are joined. Never an email or a
+ * phone number — those are refused. Does nothing unless the website's journey
+ * settings have "Join visits after sign-in" on, and nothing on the standalone server.
+ */
+function identify(id: string): void {
+	if (!isBrowser() || !isTrackingEnabled()) return;
+	whenStarted((): void => {
+		if (isBloomsAiTarget()) identifyB2(id);
+	});
+}
+
 if (isBrowser()) {
 	(window as any).init = init;
 	(window as any).resolveSimpleEvent = resolveSimpleEvent;
@@ -103,6 +116,7 @@ if (isBrowser()) {
 	// left alone rather than overwritten.
 	if (typeof (window as any).pageView === 'undefined') (window as any).pageView = pageView;
 	if (typeof (window as any).setTrackingEnabled === 'undefined') (window as any).setTrackingEnabled = setTrackingEnabled;
+	if (typeof (window as any).bloomsightIdentify === 'undefined') (window as any).bloomsightIdentify = identify;
 }
 
 /**
@@ -131,6 +145,7 @@ export {
 	pageViewObserver,
 	pageView,
 	setTrackingEnabled,
+	identify,
 	sendEmail,
 	configureEmail,
 	EmailEngineTypeEnum

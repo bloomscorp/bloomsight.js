@@ -25,6 +25,7 @@ import {isTrackingEnabled} from '../configuration/tracking';
 import {resolveSessionId} from './session';
 import {enqueue} from './queue';
 import {debugLog, reportError} from './error';
+import {journeyPageViewFields} from './journey';
 
 export interface IB2PageViewPayload {
 	property: string;
@@ -49,6 +50,12 @@ export interface IB2PageViewPayload {
 	osName: string;
 	deviceType: string;
 	isDesktopModeEnabled: boolean;
+	/** 👣 Only when the website collects journeys (0.13.0). */
+	viewId?: string;
+	tabId?: string;
+	openerTabId?: string;
+	openerViewId?: string;
+	navType?: string;
 }
 
 let pendingPageView: ReturnType<typeof setTimeout> | null = null;
@@ -117,6 +124,7 @@ export function buildPageViewPayload(navigation: INavigation): IB2PageViewPayloa
 		isDesktopModeEnabled: isDesktopModeEnabled(),
 	};
 
+	Object.assign(payload, journeyPageViewFields(navigation));
 	recordPageViewSent(navigation.href, count);
 	return payload;
 }

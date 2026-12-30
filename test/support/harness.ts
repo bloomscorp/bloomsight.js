@@ -9,6 +9,7 @@ import {resetConfigForTests} from '../../src/configuration/configuration';
 import {resetTrackingForTests} from '../../src/configuration/tracking';
 import {resetLifecycleForTests} from '../../src/lifecycle';
 import {resetQueueForTests} from '../../src/b2/queue';
+import {resetJourneyForTests} from '../../src/b2/journey';
 import {resetB2SessionForTests} from '../../src/b2/session';
 import {resetSessionStateForTests} from '../../src/session/session';
 import {resetUserStateForTests} from '../../src/user/user';
@@ -25,6 +26,8 @@ export const B1_HOST: string = 'footprint-api.bloomscorp.com';
 export const B2_BASE: string = 'https://z.bloomscorp.com';
 export const B2_EVENT: string = `${B2_BASE}/api/bloomsight/ingest/event`;
 export const B2_PAGEVIEW: string = `${B2_BASE}/api/bloomsight/ingest/pageview`;
+export const B2_JOURNEY: string = `${B2_BASE}/api/bloomsight/ingest/journey`;
+export const B2_JOURNEY_CONFIG: string = `${B2_BASE}/api/bloomsight/ingest/journey-config/${'65d72f0b5e990c6028790156'}`;
 export const B1_PAGEVIEW: string = `https://${B1_HOST}/api/v1/page-view-data/add`;
 
 export interface ICall {
@@ -105,6 +108,7 @@ export function resetSdk(): void {
 	resetSessionStateForTests();
 	resetUserStateForTests();
 	resetNavigationForTests();
+	resetJourneyForTests();
 	resetErrorDedupe();
 	resetLocalStoreFallback();
 	resetSessionStoreFallback();
@@ -119,11 +123,11 @@ export const posts = (url?: string): ICall[] =>
 	net.calls.filter((c: ICall) => c.method === 'POST' && (!url || c.url === url));
 
 /** The items in a request, whether it was sent single or batched. */
-export function itemsOf(call: ICall, key: 'events' | 'pageViews'): any[] {
+export function itemsOf(call: ICall, key: 'events' | 'pageViews' | 'items'): any[] {
 	return Array.isArray(call.body?.[key]) ? call.body[key] : [call.body];
 }
 
-export const allItems = (url: string, key: 'events' | 'pageViews'): any[] =>
+export const allItems = (url: string, key: 'events' | 'pageViews' | 'items'): any[] =>
 	posts(url).flatMap((c: ICall) => itemsOf(c, key));
 
 export const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));

@@ -21,6 +21,7 @@ import {initB2Session, rotateB2Session} from './session';
 import {inspectProperty} from './property';
 import {debugLog} from './error';
 import {resolveApiBase} from './config';
+import {initJourneyB2} from './journey';
 
 export function initB2(): void {
 
@@ -39,6 +40,9 @@ export function initB2(): void {
 	inspectProperty(resolvePropertyToken())
 		.catch((): void => { /* inspectProperty reports its own failures */ });
 
+	// 👣 Reads the website's journey settings; collects and stores nothing extra unless they say on.
+	initJourneyB2();
+
 	// B1 sets this from its property check. B2 has no client-side kill switch,
 	// so make the state explicit rather than leaving it undefined — but a site
 	// that set `stopAll: true` itself keeps it (before 0.12.0 this line reset
@@ -49,5 +53,6 @@ export function initB2(): void {
 export {resolveSimpleEventB2, resolveDataEventB2} from './event';
 export {pageViewObserverB2, recordPageViewB2, cancelPendingPageViewB2} from './pageview';
 export {clearQueue} from './queue';
+export {identifyB2, resetJourneyForTests} from './journey';
 export {isBloomsAiTarget} from './config';
 export type {IBloomsightError} from './error';

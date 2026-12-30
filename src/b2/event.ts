@@ -25,6 +25,7 @@ import {resolveSegmentUrl} from '../utils/browser-api';
 import {resolveSessionId} from './session';
 import {enqueue} from './queue';
 import {debugLog, reportError} from './error';
+import {journeyEventFields} from './journey';
 
 /**
  * What an event call knew when it was made. Calls made before `init()` are
@@ -51,6 +52,9 @@ export interface IB2EventPayload {
 	returningUser?: boolean;
 	newSession?: boolean;
 	data?: {[key: string]: unknown};
+	/** 👣 The view and tab it happened in, when the website collects journeys (0.13.0). */
+	viewId?: string;
+	tabId?: string;
 }
 
 function buildPayload(
@@ -87,6 +91,7 @@ function buildPayload(
 		storeEventList([...triggered, eventToken]);
 	}
 
+	Object.assign(payload, journeyEventFields());
 	return payload;
 }
 

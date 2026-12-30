@@ -36,3 +36,13 @@ export function jsonHeaders(): Record<string, string> {
 export function ingestPageViewApi(): string {
 	return `${resolveApiBase()}/api/bloomsight/ingest/pageview`;
 }
+
+/** POST visitor-journey items (view_end, scroll, clicks, identify), at most 100. journeys.md §9.1. */
+export function ingestJourneyApi(): string {
+	return `${resolveApiBase()}/api/bloomsight/ingest/journey`;
+}
+
+/** GET what this website collects for journeys (public, cached by the server for 5 minutes). */
+export function journeyConfigApi(propertyToken: string): string {
+	return `${resolveApiBase()}/api/bloomsight/ingest/journey-config/${encodeURIComponent(propertyToken)}`;
+}

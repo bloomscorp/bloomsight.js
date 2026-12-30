@@ -37,7 +37,7 @@ const NAME = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')
 // The runtime surface. `verify:exports` already proves these match the
 // declarations; this proves they survive packing, installing and loading.
 const EXPECTED = [
-	'EmailEngineTypeEnum', 'configureEmail', 'init', 'pageView', 'pageViewObserver',
+	'EmailEngineTypeEnum', 'configureEmail', 'identify', 'init', 'pageView', 'pageViewObserver',
 	'resolveDataEvent', 'resolveSimpleEvent', 'sendEmail', 'setTrackingEnabled'
 ];
 
@@ -55,6 +55,7 @@ m.init({ propertyToken: t, isDevelopmentMode: false });
 m.init({ propertyToken: t, isDevelopmentMode: false, target: 'blooms-ai' });
 m.resolveSimpleEvent('65d735b122354c8ba6a489c2');
 m.resolveDataEvent('65d735b122354c8ba6a489c2', { a: 1 });
+m.identify('customer-1');
 m.pageViewObserver(); m.pageView(); m.pageView({ path: '/x', title: 'X' });
 m.configureEmail({ target: 'blooms-ai' });
 m.sendEmail('GMAIL', 'e', 't', 'o', new FormData(), () => {}, () => {});

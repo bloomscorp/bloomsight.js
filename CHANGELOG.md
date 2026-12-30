@@ -1,3 +1,18 @@
+## What changed in 0.13.0
+
+👣 **Visitor journeys** on blooms.ai (blooms.ai documentation/bloomsight/journeys.md). Off unless the
+website's journey settings in blooms.ai say on; until then nothing extra is sent or stored (only a
+5-minute cache of the settings, `bs-jcfg`, in sessionStorage). B1 is untouched.
+
+### Features
+
+* At start-up under `target: 'blooms-ai'` the library reads `GET {apiBase}/api/bloomsight/ingest/journey-config/:token`.
+* When on: page views carry `viewId`, `tabId`, `navType`, and `openerTabId` / `openerViewId` for a tab opened from a link in another tab of the site; events carry `viewId` and `tabId`.
+* Each view's end is posted to `{apiBase}/api/bloomsight/ingest/journey` through the same delivery queue (batched, retried, sent by beacon on exit): time on screen, active time, how it ended (`next_view`, `hidden`, `pagehide`, `outbound` with the host, `download`), the deepest scroll and when 25/50/75/100% were reached, and the clicks in order (≤200 per view, rage clicks marked).
+* **`identify(id)`** (and `window.bloomsightIdentify`): joins a signed-in visitor's devices when the website allows it. Emails and phone numbers are refused.
+* Privacy: form fields record only their kind, never a value or label; emails, phone numbers and long numbers are masked in labels and links; clicks inside `data-bs-private` or the website's private selectors are not recorded; browsers sending Global Privacy Control get page views only (unless the site turns that off); `setTrackingEnabled(false)` stops journeys too.
+* New storage keys, only while journeys are on: `bs-tab` (sessionStorage), `bs-open` (localStorage, a few seconds, while a link opens a new tab).
+
 
 
 # [0.12.0](https://github.com/bloomscorp/bloomsight.js/compare/v0.11.0...v0.12.0) (2026-12-04)

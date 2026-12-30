@@ -23,11 +23,11 @@
  */
 import {isBrowser} from '../utils/browser-api';
 import {isTrackingEnabled} from '../configuration/tracking';
-import {ingestEventApi, ingestPageViewApi, jsonHeaders} from './request-mapper';
+import {ingestEventApi, ingestJourneyApi, ingestPageViewApi, jsonHeaders} from './request-mapper';
 import {IB2Result, postJsonText, sendBeaconText} from './transmission';
 import {debugLog, IBloomsightError, reportError} from './error';
 
-export type B2Kind = 'event' | 'pageview';
+export type B2Kind = 'event' | 'pageview' | 'journey';
 
 export interface IB2QueuedPayload {
 	property: string;
@@ -46,7 +46,7 @@ interface IQueued {
 
 interface IKindSpec {
 	api: () => string;
-	batchKey: 'events' | 'pageViews';
+	batchKey: 'events' | 'pageViews' | 'items';
 	maxBatch: number;
 	label: string;
 }
@@ -54,6 +54,7 @@ interface IKindSpec {
 const SPECS: Record<B2Kind, IKindSpec> = {
 	event: {api: ingestEventApi, batchKey: 'events', maxBatch: 100, label: 'event'},
 	pageview: {api: ingestPageViewApi, batchKey: 'pageViews', maxBatch: 50, label: 'page view'},
+	journey: {api: ingestJourneyApi, batchKey: 'items', maxBatch: 100, label: 'journey item'},
 };
 
 export const MAX_QUEUED: number = 50;
@@ -172,7 +173,7 @@ function failItems(items: IQueued[], error: IBloomsightError | undefined, triesM
 			reportError({...base, message: `${base.message}${suffix}`, eventToken: item.payload.eventToken});
 		}
 	} else {
-		reportError({...base, message: `${base.message}${suffix} — ${items.length} page view(s) not recorded`});
+		reportError({...base, message: `${base.message}${suffix} — ${items.length} ${SPECS[kind].label}(s) not recorded`});
 	}
 }
 
@@ -197,7 +198,7 @@ function settleAccepted(kind: B2Kind, items: IQueued[], data: IIngestData | unde
 	if (kind === 'event') {
 		for (const item of items) debugLog(`event ${item.payload.eventToken} accepted`);
 	} else {
-		debugLog(`${items.length} page view(s) accepted`);
+		debugLog(`${items.length} ${SPECS[kind].label}(s) accepted`);
 	}
 }
 
@@ -276,7 +277,7 @@ export function flushWithBeacon(): void {
 	queue = [];
 	const refused: IQueued[] = [];
 
-	for (const kind of ['event', 'pageview'] as B2Kind[]) {
+	for (const kind of ['event', 'pageview', 'journey'] as B2Kind[]) {
 		const ofKind: IQueued[] = waiting.filter((i: IQueued) => i.kind === kind);
 		for (const items of chunk(kind, ofKind)) {
 			const text: string = JSON.stringify(bodyFor(kind, items));

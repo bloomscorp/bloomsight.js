@@ -197,7 +197,7 @@ describe('compatibility', (): void => {
 		sdk.pageView();
 		await settleIo(150);
 
-		const known: RegExp = /^(bs-user-token|bs-event-list|bs-session-.+|bs-active-tabs-count|bs-tab-tracked|bs-debounce-tracked|startUrl|bs-page-views|bs-ip|bs-city|bs-region|bs-country|bs2-session-id|bs2-session-shared)$/;
+		const known: RegExp = /^(bs-user-token|bs-event-list|bs-session-.+|bs-active-tabs-count|bs-tab-tracked|bs-debounce-tracked|startUrl|bs-page-views|bs-ip|bs-city|bs-region|bs-country|bs2-session-id|bs2-session-shared|bs-jcfg)$/;
 		const keys: string[] = [...Object.keys(localStorage), ...Object.keys(sessionStorage)];
 		expect(keys.length).toBeGreaterThan(5);
 		expect(keys.filter(k => !known.test(k))).toEqual([]);

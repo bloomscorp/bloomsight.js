@@ -187,6 +187,21 @@ Use `pageViewObserver` to trigger page view events once your page is loaded. Ide
 </html>
 ```
 
+### 👣 Visitor journeys (blooms.ai, 0.13.0)
+
+Nothing to call for the basics: once journeys are switched on for the website in blooms.ai
+(Bloomsight → 👣 Visitor journeys → Settings), page views and events carry their tab and view, and
+each page's time, scroll, clicks and exit are recorded. To join a signed-in visitor's devices, pass
+your own opaque id after sign-in (never an email or phone number):
+
+```js
+import {identify} from '@bloomscorp/bloomsight.js';
+identify(currentUser.id);
+```
+
+Mark anything whose clicks must never be recorded with `data-bs-private`. Use `data-bs-label="…"` to
+give a button a clearer name on the journey map.
+
 ### Send Email
 
 Use `sendEmail` method to send email
