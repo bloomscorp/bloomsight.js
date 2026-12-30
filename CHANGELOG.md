@@ -1,3 +1,12 @@
+
+
+# [0.13.0](https://github.com/bloomscorp/bloomsight.js/compare/v0.12.0...v0.13.0) (2026-12-30)
+
+
+### Features
+
+* visitor journeys on blooms.ai — tabs, views, time on page, exits, scroll, clicks, identify() ([4b87766](https://github.com/bloomscorp/bloomsight.js/commit/4b877662a89a162ede43d2a93226a44e79937d17))
+
 ## What changed in 0.13.0
 
 👣 **Visitor journeys** on blooms.ai (blooms.ai documentation/bloomsight/journeys.md). Off unless the
