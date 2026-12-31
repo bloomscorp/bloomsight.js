@@ -43,6 +43,8 @@ export interface IJourneyConfig {
 	privateSelectors: string[];
 }
 
+interface IOpen { tabId: string; viewId: string; href: string; at: number; }
+
 export type JourneyConsent = 'granted' | 'denied' | null;
 
 interface IView {
@@ -78,6 +80,8 @@ const CONFIG_KEY: string = 'bs-jcfg';
 const OPEN_KEY: string = 'bs-open';
 const CONFIG_TTL_MS: number = 5 * 60 * 1000;
 const OPEN_TTL_MS: number = 15 * 1000;
+const MAX_OPENS: number = 5;
+const CLICKS_EVERY_MS: number = 10 * 1000;
 const ACTIVE_WINDOW_MS: number = 15 * 1000;
 const TICK_MS: number = 1000;
 export const MAX_CLICKS: number = 200;
@@ -95,6 +99,7 @@ let tabId: string = '';
 let opener: {tabId: string; viewId: string} | null = null;
 let firstView: boolean = true;
 let popAt: number = 0;
+let clicksSentAt: number = 0;
 let restored: boolean = false;
 let consent: JourneyConsent = null;
 /** The page whose dwell is running while the settings are still loading. */
@@ -236,10 +241,11 @@ function resolveTab(): void {
 		storeInSessionStore(TAB_KEY, tabId);
 		// A tab opened from a link click in another tab of this site.
 		try {
-			const o = JSON.parse(retrieveFromLocalStore(OPEN_KEY) || 'null');
-			if (o && Date.now() - o.at < OPEN_TTL_MS && o.tabId !== tabId && samePage(o.href, location.href)) {
-				opener = {tabId: o.tabId, viewId: o.viewId};
-				removeKeyFromLocalStore(OPEN_KEY);
+			const opens: IOpen[] = readOpens();
+			const mine: IOpen | undefined = opens.find((o: IOpen) => samePage(o.href, location.href));
+			if (mine) {
+				opener = {tabId: mine.tabId, viewId: mine.viewId};
+				writeOpens(opens.filter((o: IOpen) => o !== mine));
 			}
 		} catch { /* no opener */ }
 	}
@@ -261,6 +267,21 @@ function resolveTab(): void {
 			if (existing) channel.postMessage({q: tabId, n: nonce});
 		} catch { channel = null; }
 	}
+}
+
+/** Links just opened in new tabs, oldest first, so several opened in a row each find their origin. */
+function readOpens(): IOpen[] {
+	try {
+		const list: unknown = JSON.parse(retrieveFromLocalStore(OPEN_KEY) || '[]');
+		return Array.isArray(list) ? list.filter((o: IOpen) => o && Date.now() - o.at < OPEN_TTL_MS) : [];
+	} catch {
+		return [];
+	}
+}
+
+function writeOpens(opens: IOpen[]): void {
+	if (opens.length) storeInLocalStore(OPEN_KEY, JSON.stringify(opens.slice(-MAX_OPENS)));
+	else removeKeyFromLocalStore(OPEN_KEY);
 }
 
 function samePage(a: string, b: string): boolean {
@@ -360,11 +381,15 @@ function sendView(endedBy: string, final: boolean, now: number = Date.now()): vo
 	if (cfg.scroll && detail && Object.keys(view.scrollAt).length) {
 		enqueue('journey', {...b, type: 'scroll', viewId: view.viewId, maxScroll: Math.round(view.maxScroll), at: {...view.scrollAt}});
 	}
-	if (cfg.clicks && detail && view.clicks.length > view.clicksSent) {
-		enqueue('journey', {...b, type: 'clicks', viewId: view.viewId, items: view.clicks.slice(view.clicksSent)});
-		view.clicksSent = view.clicks.length;
-	}
+	sendClicks();
 	if (final) view = null;
+}
+
+function sendClicks(): void {
+	if (!view?.recorded || !cfg.clicks || !detailOn() || view.clicks.length <= view.clicksSent) return;
+	enqueue('journey', {...base(), consent: consent ?? 'none', type: 'clicks', viewId: view.viewId, items: view.clicks.slice(view.clicksSent)});
+	view.clicksSent = view.clicks.length;
+	clicksSentAt = Date.now();
 }
 
 function endView(endedBy: string, at: number = Date.now()): void {
@@ -428,7 +453,7 @@ function onClick(e: MouseEvent): void {
 			}
 			// A new tab of this site: tell it who opened it.
 			const newTab: boolean = anchor.target === '_blank' || e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1 || menu;
-			if (newTab && u.host === location.host) storeInLocalStore(OPEN_KEY, JSON.stringify({tabId, viewId: view.viewId, href: u.href, at: now}));
+			if (newTab && u.host === location.host) writeOpens([...readOpens(), {tabId, viewId: view.viewId, href: u.href, at: now}]);
 		} catch { /* not a URL */ }
 	}
 
@@ -457,6 +482,7 @@ function onActivity(): void {
 }
 
 function tick(): void {
+	if (journeysOn() && Date.now() - clicksSentAt >= CLICKS_EVERY_MS) sendClicks();
 	if (!view || document.visibilityState !== 'visible') return;
 	if (Date.now() - view.lastActivity < ACTIVE_WINDOW_MS) view.activeMs += TICK_MS;
 }
@@ -522,7 +548,7 @@ function sendIdentity(): void {
 
 /** Test seam. */
 export function resetJourneyForTests(): void {
-	cfg = OFF; cfgLoaded = false; tabId = ''; opener = null; firstView = true; popAt = 0; view = null;
+	cfg = OFF; cfgLoaded = false; tabId = ''; opener = null; firstView = true; popAt = 0; clicksSentAt = 0; view = null;
 	if (ticker) clearInterval(ticker);
 	ticker = null; listenersBound = false;
 	for (const [t, type, fn, opts] of bound.splice(0)) t.removeEventListener(type, fn, opts);

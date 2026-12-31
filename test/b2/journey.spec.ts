@@ -153,13 +153,16 @@ describe('journeys on', (): void => {
 	});
 
 	test('a tab opened from a link click remembers which tab and view opened it', async (): Promise<void> => {
-		localStorage.setItem('bs-open', JSON.stringify({tabId: 'OpenerTab0000000001', viewId: 'OpenerView000000001', href: window.location.href, at: Date.now()}));
+		const at: number = Date.now();
+		const open = (n: number, href: string, when: number = at) => ({tabId: 'OpenerTab000000000' + n, viewId: 'OpenerView00000000' + n, href, at: when});
+		localStorage.setItem('bs-open', JSON.stringify([open(1, window.location.href), open(2, '/p/other'), open(3, '/p/old', at - 16000)]));
 		b2();
 		await settleIo(80);
 		sdk.pageView();
 		await settleIo(120);
 		expect(views()[0]).toMatchObject({openerTabId: 'OpenerTab0000000001', openerViewId: 'OpenerView000000001'});
-		expect(localStorage.getItem('bs-open')).toBeNull();
+		// Taken out by this tab; the other is left for its own; the old one is gone.
+		expect(JSON.parse(localStorage.getItem('bs-open')!).map((o: any) => o.href)).toEqual(['/p/other']);
 	});
 
 	test('identify sends an opaque id and refuses emails and phone numbers', async (): Promise<void> => {
@@ -264,7 +267,35 @@ describe('0.14.0: views start with the navigation', (): void => {
 		const a: Element = addEl('<a id="go" href="/p/swing">Go</a>').querySelector('#go')!;
 		a.dispatchEvent(new MouseEvent('auxclick', {bubbles: true, cancelable: true, button: 2}));
 		expect(currentViewForTests()!.clicks).toHaveLength(0);
-		expect(JSON.parse(localStorage.getItem('bs-open')!)).toMatchObject({viewId: currentViewForTests()!.viewId});
+		expect(JSON.parse(localStorage.getItem('bs-open')!)[0]).toMatchObject({viewId: currentViewForTests()!.viewId});
+	});
+});
+
+describe('0.15.0', (): void => {
+	beforeEach((): void => serve(ON));
+
+	test('the last 5 links opened in new tabs are remembered', async (): Promise<void> => {
+		b2();
+		await settleIo(80);
+		sdk.pageView();
+		for (let i = 1; i <= 6; i++) click(addEl(`<a id="n${i}" href="/p/${i}" target="_blank">P${i}</a>`).querySelector('a')!);
+		expect(JSON.parse(localStorage.getItem('bs-open')!).map((o: any) => new URL(o.href).pathname)).toEqual(['/p/2', '/p/3', '/p/4', '/p/5', '/p/6']);
+	});
+
+	test('clicks go out while the visitor is still on the page, each one once', async (): Promise<void> => {
+		b2();
+		await settleIo(80);
+		sdk.pageView();
+		click(addEl('<button id="a1">A</button>').querySelector('#a1')!);
+		await settleIo(1300);
+		expect(items('clicks').flatMap((i: any) => i.items.map((c: any) => c.id))).toEqual(['a1']);
+		click(addEl('<button id="a2">B</button>').querySelector('#a2')!);
+		await settleIo(1300);
+		expect(items('clicks')).toHaveLength(1);
+		goTo('/next', 'Next');
+		sdk.pageView();
+		await settleIo(120);
+		expect(items('clicks').flatMap((i: any) => i.items.map((c: any) => c.id))).toEqual(['a1', 'a2']);
 	});
 });
 

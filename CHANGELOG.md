@@ -1,3 +1,10 @@
+## What changed in 0.15.0
+
+👣 Visitor journeys (blooms.ai documentation/bloomsight/journeys.md §21).
+
+* Several links opened in new tabs in a row each keep the page they came from: the last 5 are remembered, 15 seconds each. Before, only the last one was.
+* Clicks are sent every 10 seconds, not only when the page is hidden, left or closed, so a crash loses less.
+
 
 
 # [0.14.0](https://github.com/bloomscorp/bloomsight.js/compare/v0.13.0...v0.14.0) (2026-12-31)

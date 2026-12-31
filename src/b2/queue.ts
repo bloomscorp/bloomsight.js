@@ -89,7 +89,8 @@ function byteLength(text: string): number {
 }
 
 function bodyFor(kind: B2Kind, items: IQueued[]): unknown {
-	if (items.length === 1) return items[0]!.payload;
+	// Always a batch for journeys: a lone `clicks` item has an `items` list of its own.
+	if (items.length === 1 && kind !== 'journey') return items[0]!.payload;
 	return {property: items[0]!.payload.property, [SPECS[kind].batchKey]: items.map((i: IQueued) => i.payload)};
 }
 
