@@ -1,3 +1,12 @@
+
+
+# [0.15.0](https://github.com/bloomscorp/bloomsight.js/compare/v0.14.0...v0.15.0) (2026-12-31)
+
+
+### Features
+
+* visitor journeys — remember the last 5 opened tabs, send clicks every 10 seconds ([9d784fa](https://github.com/bloomscorp/bloomsight.js/commit/9d784fae04a9af7a5328d1b957620c40b97e55a3))
+
 ## What changed in 0.15.0
 
 👣 Visitor journeys (blooms.ai documentation/bloomsight/journeys.md §21).
