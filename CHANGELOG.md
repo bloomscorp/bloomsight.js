@@ -1,3 +1,10 @@
+## What changed in 0.16.0
+
+👣 Visitor journeys (blooms.ai documentation/bloomsight/journeys.md §22).
+
+* Clicks say where on the **page** they were (`py`, `ph`, `vw`, and `fx` for things that stay put while scrolling), for heatmaps.
+* **Clicks that did nothing** are marked `dead`: something that looks clickable was clicked, and for 1.5 seconds nothing changed, scrolled, opened, played or navigated. Fields, labels, plain text, new tabs, downloads and embedded content never count.
+
 
 
 # [0.15.0](https://github.com/bloomscorp/bloomsight.js/compare/v0.14.0...v0.15.0) (2026-12-31)

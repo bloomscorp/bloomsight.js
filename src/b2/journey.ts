@@ -73,6 +73,10 @@ interface IView {
 interface IClick {
 	t: number; el: string; id?: string; label?: string; type?: string; path: string;
 	href?: string | null; x: number; y: number; rage?: boolean;
+	/** Where on the page (0.16.0): px from its top, its height, the window's width; `fx` = stays put while scrolling, counted from the window's top. */
+	py?: number; ph?: number; vw?: number; fx?: boolean;
+	/** Looked clickable, and nothing happened (0.16.0). */
+	dead?: boolean;
 }
 
 const TAB_KEY: string = 'bs-tab';
@@ -82,6 +86,8 @@ const CONFIG_TTL_MS: number = 5 * 60 * 1000;
 const OPEN_TTL_MS: number = 15 * 1000;
 const MAX_OPENS: number = 5;
 const CLICKS_EVERY_MS: number = 10 * 1000;
+/** How long something clicked has to react. */
+const REACT_MS: number = 1500;
 const ACTIVE_WINDOW_MS: number = 15 * 1000;
 const TICK_MS: number = 1000;
 export const MAX_CLICKS: number = 200;
@@ -100,6 +106,10 @@ let opener: {tabId: string; viewId: string} | null = null;
 let firstView: boolean = true;
 let popAt: number = 0;
 let clicksSentAt: number = 0;
+/** Clicks still waiting to see whether anything happens. */
+let judging: IClick[] = [];
+let judge: ReturnType<typeof setTimeout> | null = null;
+let watcher: MutationObserver | null = null;
 let restored: boolean = false;
 let consent: JourneyConsent = null;
 /** The page whose dwell is running while the settings are still loading. */
@@ -381,18 +391,24 @@ function sendView(endedBy: string, final: boolean, now: number = Date.now()): vo
 	if (cfg.scroll && detail && Object.keys(view.scrollAt).length) {
 		enqueue('journey', {...b, type: 'scroll', viewId: view.viewId, maxScroll: Math.round(view.maxScroll), at: {...view.scrollAt}});
 	}
-	sendClicks();
+	sendClicks(true);
 	if (final) view = null;
 }
 
-function sendClicks(): void {
-	if (!view?.recorded || !cfg.clicks || !detailOn() || view.clicks.length <= view.clicksSent) return;
-	enqueue('journey', {...base(), consent: consent ?? 'none', type: 'clicks', viewId: view.viewId, items: view.clicks.slice(view.clicksSent)});
-	view.clicksSent = view.clicks.length;
+/** `all`: also those still being judged (the page is going away, which is an answer). */
+function sendClicks(all: boolean = false): void {
+	if (all) somethingHappened();
+	if (!view?.recorded || !cfg.clicks || !detailOn()) return;
+	const open: number = judging.length ? view.clicks.indexOf(judging[0]!) : -1;
+	const until: number = open >= 0 ? open : view.clicks.length;
+	if (until <= view.clicksSent) return;
+	enqueue('journey', {...base(), consent: consent ?? 'none', type: 'clicks', viewId: view.viewId, items: view.clicks.slice(view.clicksSent, until)});
+	view.clicksSent = until;
 	clicksSentAt = Date.now();
 }
 
 function endView(endedBy: string, at: number = Date.now()): void {
+	somethingHappened();
 	if (view?.recorded) sendView(endedBy, true, Math.max(at, view.startedAt));
 	view = null;
 }
@@ -433,6 +449,42 @@ function shortPath(el: Element): string {
 	return parts.join(' > ').slice(0, 160);
 }
 
+// ── clicks that do nothing (0.16.0) ──────────────────────────────────────────
+// Any change at all clears every click being judged, so a page that moves by
+// itself can hide a dead click but never invent one.
+
+function somethingHappened(): void {
+	judging = [];
+	if (judge) clearTimeout(judge);
+	judge = null;
+	watcher?.disconnect();
+}
+
+function judgeClick(click: IClick, el: Element, anchor: HTMLAnchorElement | null): void {
+	// These act outside the page, where we cannot see it.
+	if (anchor?.href && (anchor.target === '_blank' || anchor.hasAttribute('download') || !/^https?:$/.test(anchor.protocol))) return;
+	if (el.closest('audio,video,iframe,object,embed,canvas,label,option') || (el as HTMLButtonElement).disabled) return;
+	if (typeof MutationObserver !== 'function') return;
+	watcher ??= new MutationObserver(somethingHappened);
+	watcher.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+	judging.push(click);
+	if (judge) clearTimeout(judge);
+	judge = setTimeout((): void => {
+		for (const c of judging) c.dead = true;
+		somethingHappened();
+	}, REACT_MS);
+}
+
+/** Does it stay in place while the page scrolls? */
+function isPinned(el: Element): boolean {
+	for (let n: Element | null = el; n && n !== document.documentElement; n = n.parentElement) {
+		const p: string = getComputedStyle(n).position;
+		if (p === 'fixed') return true;
+		if (p === 'sticky') return Math.abs(n.getBoundingClientRect().top - (parseFloat(getComputedStyle(n).top) || 0)) < 2;
+	}
+	return false;
+}
+
 function onClick(e: MouseEvent): void {
 	if (!journeysOn() || !view || !(e.target instanceof Element)) return;
 	const control: Element | null = e.target.closest(CLICKABLE);
@@ -467,14 +519,21 @@ function onClick(e: MouseEvent): void {
 		&& Math.abs(c.x - x) * (window.innerWidth || 1) < RAGE_PX && Math.abs(c.y - y) * (window.innerHeight || 1) < RAGE_PX);
 	// Only a control has a label. Plain page text can be a name or an address, so it is never kept.
 	const label: string = isField || !control ? '' : maskText(el.getAttribute('data-bs-label') || el.getAttribute('aria-label') || (el as HTMLElement).innerText || el.textContent || '', 60);
-	view.clicks.push({
+	const pinned: boolean = isPinned(el);
+	const click: IClick = {
 		t, el: tag, path: shortPath(el), x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000,
 		...(el.id ? {id: el.id.slice(0, 60)} : {}),
 		...(label ? {label} : {}),
 		...(isField ? {type: (el as HTMLInputElement).type || tag} : {}),
 		...(anchor?.href ? {href: maskHref(anchor.href)} : {}),
 		...(rage ? {rage: true} : {}),
-	});
+		py: Math.max(0, Math.round(e.clientY + (pinned ? 0 : window.scrollY || 0))), vw: window.innerWidth,
+		ph: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0),
+		...(pinned ? {fx: true} : {}),
+	};
+	view.clicks.push(click);
+	const looksClickable: boolean = control ? !isField && tag !== 'label' : getComputedStyle(el).cursor === 'pointer';
+	if (looksClickable && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.button === 0) judgeClick(click, el, anchor);
 }
 
 function onActivity(): void {
@@ -506,7 +565,9 @@ function startCollecting(): void {
 	on(document, 'click', onClick as EventListener, opts);
 	on(document, 'auxclick', onClick as EventListener, opts);
 	for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart', 'mousemove']) on(document, type, onActivity, opts);
-	on(window, 'scroll', (): void => { onActivity(); measureScroll(); }, {passive: true});
+	for (const type of ['focusin', 'input', 'play', 'copy', 'fullscreenchange']) on(document, type, somethingHappened, opts);
+	for (const type of ['blur', 'hashchange', 'beforeprint']) on(window, type, somethingHappened);
+	on(window, 'scroll', (): void => { somethingHappened(); onActivity(); measureScroll(); }, {passive: true});
 	on(window, 'popstate', (): void => { popAt = Date.now(); });
 	on(document, 'visibilitychange', onVisibility);
 	// The view's end goes out in the same beacon as anything else waiting.
@@ -548,7 +609,7 @@ function sendIdentity(): void {
 
 /** Test seam. */
 export function resetJourneyForTests(): void {
-	cfg = OFF; cfgLoaded = false; tabId = ''; opener = null; firstView = true; popAt = 0; clicksSentAt = 0; view = null;
+	cfg = OFF; cfgLoaded = false; tabId = ''; opener = null; firstView = true; popAt = 0; clicksSentAt = 0; somethingHappened(); watcher = null; view = null;
 	if (ticker) clearInterval(ticker);
 	ticker = null; listenersBound = false;
 	for (const [t, type, fn, opts] of bound.splice(0)) t.removeEventListener(type, fn, opts);

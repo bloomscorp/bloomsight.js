@@ -287,7 +287,7 @@ describe('0.15.0', (): void => {
 		await settleIo(80);
 		sdk.pageView();
 		click(addEl('<button id="a1">A</button>').querySelector('#a1')!);
-		await settleIo(1300);
+		await settleIo(2900);
 		expect(items('clicks').flatMap((i: any) => i.items.map((c: any) => c.id))).toEqual(['a1']);
 		click(addEl('<button id="a2">B</button>').querySelector('#a2')!);
 		await settleIo(1300);
@@ -296,6 +296,58 @@ describe('0.15.0', (): void => {
 		sdk.pageView();
 		await settleIo(120);
 		expect(items('clicks').flatMap((i: any) => i.items.map((c: any) => c.id))).toEqual(['a1', 'a2']);
+	});
+});
+
+describe('0.16.0', (): void => {
+	beforeEach((): void => serve(ON));
+	const page = async (html: string): Promise<HTMLElement> => {
+		b2();
+		await settleIo(80);
+		sdk.pageView();
+		await settleIo(60);
+		return addEl(html);
+	};
+	const clicks = () => currentViewForTests()!.clicks;
+
+	test('a click knows its place on the page, and what stays put is counted from the window', async (): Promise<void> => {
+		const box: HTMLElement = await page('<div style="height:3000px"><button id="in">In</button></div><div style="position:fixed;top:0"><button id="bar">Bar</button></div>');
+		window.scrollTo(0, 500);
+		await settleIo(60);
+		click(box.querySelector('#in')!);
+		click(box.querySelector('#bar')!);
+		window.scrollTo(0, 0);
+		expect(clicks()[0]).toMatchObject({py: 600, vw: window.innerWidth});
+		expect(clicks()[0]!.ph).toBeGreaterThanOrEqual(3000);
+		expect(clicks()[0]).not.toHaveProperty('fx');
+		expect(clicks()[1]).toMatchObject({py: 100, fx: true});
+	});
+
+	test('a button that does nothing is dead; one that changes anything, a field, plain text and a new tab are not', async (): Promise<void> => {
+		const box: HTMLElement = await page(`<button id="works">W</button><button id="broken">B</button><input id="field">
+			<p id="text">Text</p><div id="card" style="cursor:pointer">Card</div><a id="tab" href="/x" target="_blank">T</a>`);
+		box.querySelector('#works')!.addEventListener('click', () => box.setAttribute('data-open', '1'));
+		click(box.querySelector('#works')!);
+		await settleIo(1700);
+		for (const id of ['field', 'text', 'tab']) click(box.querySelector('#' + id)!);
+		await settleIo(1700);
+		click(box.querySelector('#broken')!);
+		click(box.querySelector('#card')!);
+		await settleIo(1700);
+		expect(clicks().filter((c) => c.dead).map((c) => c.id)).toEqual(['broken', 'card']);
+	}, 12000);
+
+	test('a click still being judged waits; leaving the page settles it', async (): Promise<void> => {
+		const box: HTMLElement = await page('<button id="go">Go</button>');
+		await settleIo(1100);
+		click(box.querySelector('#go')!);
+		await settleIo(1200);
+		expect(items('clicks')).toHaveLength(0);
+		window.dispatchEvent(new Event('pagehide'));
+		await settleIo(60);
+		const [sent] = net.calls.filter((c) => c.url === B2_JOURNEY).flatMap((c) => c.body.items).filter((i: any) => i.type === 'clicks');
+		expect(sent.items).toHaveLength(1);
+		expect(sent.items[0]).not.toHaveProperty('dead');
 	});
 });
 
