@@ -1,3 +1,12 @@
+
+
+# [0.16.0](https://github.com/bloomscorp/bloomsight.js/compare/v0.15.0...v0.16.0) (2026-12-31)
+
+
+### Features
+
+* visitor journeys — where on the page a click was, and clicks that did nothing ([6cdb343](https://github.com/bloomscorp/bloomsight.js/commit/6cdb343ddbe3a8a99a7aa52ef7390f411a3ba966))
+
 ## What changed in 0.16.0
 
 👣 Visitor journeys (blooms.ai documentation/bloomsight/journeys.md §22).
