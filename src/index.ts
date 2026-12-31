@@ -9,8 +9,9 @@ import {configureEmail} from "./email/email-config";
 import {isBrowser, resolveSegmentUrl} from "./utils/browser-api";
 import {captureNavigation, INavigation, IPageViewOptions} from "./event/navigation";
 
-import {identifyB2, pageViewObserverB2, recordPageViewB2} from "./b2";
+import {identifyB2, setJourneyConsentB2, pageViewObserverB2, recordPageViewB2} from "./b2";
 import {isBloomsAiTarget} from "./b2/config";
+import type {JourneyConsent} from "./b2/journey";
 import {IB2EventContext, resolveSimpleEventB2, resolveDataEventB2} from "./b2/event";
 import {EmailEngineTypeEnum} from "./email/enums/emailEngineTypeEnum";
 
@@ -105,6 +106,19 @@ function identify(id: string): void {
 	});
 }
 
+/**
+ * 👣 Visitor journeys (0.14.0): the visitor's answer on your cookie banner,
+ * `null` while they have not answered. Call it on every page load and when they
+ * answer. If the website's journey settings ask for consent, clicks, scrolling
+ * and `identify()` wait for 'granted'; page views, tabs and time do not.
+ */
+function setJourneyConsent(answer: JourneyConsent): void {
+	if (!isBrowser()) return;
+	whenStarted((): void => {
+		if (isBloomsAiTarget()) setJourneyConsentB2(answer);
+	});
+}
+
 if (isBrowser()) {
 	(window as any).init = init;
 	(window as any).resolveSimpleEvent = resolveSimpleEvent;
@@ -117,6 +131,7 @@ if (isBrowser()) {
 	if (typeof (window as any).pageView === 'undefined') (window as any).pageView = pageView;
 	if (typeof (window as any).setTrackingEnabled === 'undefined') (window as any).setTrackingEnabled = setTrackingEnabled;
 	if (typeof (window as any).bloomsightIdentify === 'undefined') (window as any).bloomsightIdentify = identify;
+	if (typeof (window as any).bloomsightJourneyConsent === 'undefined') (window as any).bloomsightJourneyConsent = setJourneyConsent;
 }
 
 /**
@@ -146,11 +161,13 @@ export {
 	pageView,
 	setTrackingEnabled,
 	identify,
+	setJourneyConsent,
 	sendEmail,
 	configureEmail,
 	EmailEngineTypeEnum
 };
 
+export type {JourneyConsent} from "./b2/journey";
 export type {IConfig} from "./configuration/interface/config";
 export type {IBloomsightError} from "./b2/error";
 export type {EmailEngineType} from "./email/enums/emailEngineTypeEnum";

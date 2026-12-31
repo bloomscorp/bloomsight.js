@@ -199,6 +199,15 @@ import {identify} from '@bloomscorp/bloomsight.js';
 identify(currentUser.id);
 ```
 
+If your site asks for consent, pass the answer on, on every page load and when the visitor answers
+(0.14.0). With "Ask first for clicks, scrolling and joining" on in the website's settings, those wait
+for `'granted'`:
+
+```js
+import {setJourneyConsent} from '@bloomscorp/bloomsight.js';
+setJourneyConsent(answer); // 'granted', 'denied', or null while not answered
+```
+
 Mark anything whose clicks must never be recorded with `data-bs-private`. Use `data-bs-label="…"` to
 give a button a clearer name on the journey map.
 

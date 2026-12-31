@@ -22,6 +22,8 @@ import {inspectProperty} from './property';
 import {debugLog} from './error';
 import {resolveApiBase} from './config';
 import {initJourneyB2} from './journey';
+import {pageViewObserverB2} from './pageview';
+import {captureNavigation} from '../event/navigation';
 
 export function initB2(): void {
 
@@ -41,7 +43,7 @@ export function initB2(): void {
 		.catch((): void => { /* inspectProperty reports its own failures */ });
 
 	// 👣 Reads the website's journey settings; collects and stores nothing extra unless they say on.
-	initJourneyB2();
+	initJourneyB2((): void => pageViewObserverB2(captureNavigation()));
 
 	// B1 sets this from its property check. B2 has no client-side kill switch,
 	// so make the state explicit rather than leaving it undefined — but a site
@@ -53,6 +55,6 @@ export function initB2(): void {
 export {resolveSimpleEventB2, resolveDataEventB2} from './event';
 export {pageViewObserverB2, recordPageViewB2, cancelPendingPageViewB2} from './pageview';
 export {clearQueue} from './queue';
-export {identifyB2, resetJourneyForTests} from './journey';
+export {identifyB2, setJourneyConsentB2, resetJourneyForTests} from './journey';
 export {isBloomsAiTarget} from './config';
 export type {IBloomsightError} from './error';

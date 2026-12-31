@@ -25,7 +25,7 @@ import {isTrackingEnabled} from '../configuration/tracking';
 import {resolveSessionId} from './session';
 import {enqueue} from './queue';
 import {debugLog, reportError} from './error';
-import {journeyPageViewFields} from './journey';
+import {beginView, journeyPageViewFields} from './journey';
 
 export interface IB2PageViewPayload {
 	property: string;
@@ -56,6 +56,7 @@ export interface IB2PageViewPayload {
 	openerTabId?: string;
 	openerViewId?: string;
 	navType?: string;
+	consent?: string;
 }
 
 let pendingPageView: ReturnType<typeof setTimeout> | null = null;
@@ -149,6 +150,7 @@ export function recordPageViewB2(navigation: INavigation): void {
  */
 export function pageViewObserverB2(navigation: INavigation): void {
 	cancelPendingPageViewB2();
+	beginView(navigation);
 	pendingPageView = setTimeout((): void => {
 		pendingPageView = null;
 		recordPageViewB2(navigation);

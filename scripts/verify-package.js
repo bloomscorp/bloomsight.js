@@ -38,7 +38,7 @@ const NAME = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')
 // declarations; this proves they survive packing, installing and loading.
 const EXPECTED = [
 	'EmailEngineTypeEnum', 'configureEmail', 'identify', 'init', 'pageView', 'pageViewObserver',
-	'resolveDataEvent', 'resolveSimpleEvent', 'sendEmail', 'setTrackingEnabled'
+	'resolveDataEvent', 'resolveSimpleEvent', 'sendEmail', 'setJourneyConsent', 'setTrackingEnabled'
 ];
 
 // What a server-side render does with the package (0.12.0): every export is
@@ -56,6 +56,7 @@ m.init({ propertyToken: t, isDevelopmentMode: false, target: 'blooms-ai' });
 m.resolveSimpleEvent('65d735b122354c8ba6a489c2');
 m.resolveDataEvent('65d735b122354c8ba6a489c2', { a: 1 });
 m.identify('customer-1');
+m.setJourneyConsent('granted');
 m.pageViewObserver(); m.pageView(); m.pageView({ path: '/x', title: 'X' });
 m.configureEmail({ target: 'blooms-ai' });
 m.sendEmail('GMAIL', 'e', 't', 'o', new FormData(), () => {}, () => {});

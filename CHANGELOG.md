@@ -1,3 +1,22 @@
+## What changed in 0.14.0
+
+👣 Visitor journeys, round 2 (blooms.ai documentation/bloomsight/journeys.md §20). Nothing changes for a
+website whose journeys are off.
+
+### Features
+
+* **`setJourneyConsent('granted' | 'denied' | null)`** (and `window.bloomsightJourneyConsent`): the visitor's answer on your own banner; call it on every page load and when they answer. If the website's settings ask for consent, clicks, scrolling and `identify()` wait for `'granted'`; page views, tabs and time do not. The answer travels with the data as `consent`. Taking a yes back unlinks this browser from the person it was joined to.
+* `view_end` carries `spans`, when the tab was on screen, so parallel tabs can be drawn truthfully.
+* A page the Back button restores from the browser's cache is a new view, `navType: 'bfcache'`.
+
+### Fixes
+
+* **A view starts when the visitor arrives**, not 2 seconds later when the page view is recorded. In 0.13.0 those 2 seconds, and clicks made in them, were counted for the page before.
+* **A click on plain text no longer records the text**, which could be a name or an address. Only buttons, links and other controls keep a label.
+* Opening another site in a new tab and then moving on in this one no longer counts as leaving.
+* A right click is not a click; it can still tell which tab opened a new one.
+* `logOnly` sends no journey items.
+
 
 
 # [0.13.0](https://github.com/bloomscorp/bloomsight.js/compare/v0.12.0...v0.13.0) (2026-12-30)

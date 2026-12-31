@@ -128,6 +128,15 @@ describe('journeys on', (): void => {
 		expect(JSON.stringify(sent)).not.toContain('me@example.com');
 	});
 
+	test('a click on plain text records where, never the text (0.14.0)', async (): Promise<void> => {
+		b2();
+		await settleIo(80);
+		sdk.pageView();
+		click(addEl('<p id="who">Asha Rao, 12 Park Street</p>').querySelector('#who')!);
+		expect(currentViewForTests()!.clicks[0]).toMatchObject({el: 'p', id: 'who'});
+		expect(JSON.stringify(currentViewForTests()!.clicks)).not.toContain('Asha');
+	});
+
 	test('a link to another site, then leaving: outbound, with the host', async (): Promise<void> => {
 		b2();
 		await settleIo(80);
@@ -180,6 +189,141 @@ describe('journeys on', (): void => {
 		await settleIo(120);
 		expect(posts(B2_PAGEVIEW)).toHaveLength(0);
 		expect(posts(B2_JOURNEY)).toHaveLength(0);
+	});
+});
+
+describe('0.14.0: views start with the navigation', (): void => {
+	beforeEach((): void => serve(ON));
+
+	test('clicks in the first 2 seconds belong to the new page, and the page before ends at the navigation', async (): Promise<void> => {
+		b2();
+		await settleIo(80);
+		sdk.pageView();
+		await settleIo(300);
+		const first: string = views()[0].viewId;
+		goTo('/p/swing', 'Swing');
+		sdk.pageViewObserver();
+		const left: number = Date.now();
+		click(addEl('<button id="early">Early</button>').querySelector('#early')!);
+		await settleIo(2300);
+		const second: string = views()[1].viewId;
+		const end: any = items('view_end').find((i: any) => i.viewId === first);
+		expect(Math.abs(new Date(end.at).getTime() - left)).toBeLessThan(100);
+		expect(end.visibleMs).toBeLessThan(1500);
+		expect(currentViewForTests()!.viewId).toBe(second);
+		expect(currentViewForTests()!.clicks.map((c) => c.id)).toEqual(['early']);
+	});
+
+	test('a page left before it is recorded sends nothing', async (): Promise<void> => {
+		b2();
+		await settleIo(80);
+		sdk.pageViewObserver();
+		await settleIo(60);
+		window.dispatchEvent(new Event('pagehide'));
+		await settleIo(60);
+		expect(posts(B2_JOURNEY)).toHaveLength(0);
+	});
+
+	test('the page open while the settings load is counted from its start', async (): Promise<void> => {
+		b2();
+		sdk.pageViewObserver();
+		const at: number = Date.now();
+		await settleIo(80);
+		expect(Math.abs(currentViewForTests()!.startedAt - at)).toBeLessThan(50);
+	});
+
+	test('on-screen spans add up to the time on screen', async (): Promise<void> => {
+		b2();
+		await settleIo(80);
+		sdk.pageView();
+		await settleIo(200);
+		window.dispatchEvent(new Event('pagehide'));
+		await settleIo(60);
+		const [end] = items('view_end');
+		expect(end.spans).toHaveLength(1);
+		expect(end.spans.reduce((n: number, [a, b]: number[]) => n + b! - a!, 0)).toBe(end.visibleMs);
+	});
+
+	test('a page brought back by the Back button is a new view', async (): Promise<void> => {
+		b2();
+		await settleIo(80);
+		sdk.pageView();
+		await settleIo(60);
+		window.dispatchEvent(new Event('pagehide'));
+		window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+		await settleIo(2200);
+		expect(views()).toHaveLength(2);
+		expect(views()[1].navType).toBe('bfcache');
+		expect(views()[1].viewId).not.toBe(views()[0].viewId);
+	});
+
+	test('a right click is not a click, but may open a tab', async (): Promise<void> => {
+		b2();
+		await settleIo(80);
+		sdk.pageView();
+		const a: Element = addEl('<a id="go" href="/p/swing">Go</a>').querySelector('#go')!;
+		a.dispatchEvent(new MouseEvent('auxclick', {bubbles: true, cancelable: true, button: 2}));
+		expect(currentViewForTests()!.clicks).toHaveLength(0);
+		expect(JSON.parse(localStorage.getItem('bs-open')!)).toMatchObject({viewId: currentViewForTests()!.viewId});
+	});
+});
+
+describe('0.14.0: consent', (): void => {
+	const ASK = {...ON, detailNeedsConsent: true};
+	const visit = async (): Promise<void> => {
+		click(addEl('<button id="b1">One</button>').querySelector('#b1')!);
+		goTo('/next', 'Next');
+		sdk.pageView();
+		await settleIo(120);
+	};
+
+	test('no answer: tabs and time only, labelled as not answered', async (): Promise<void> => {
+		serve(ASK);
+		b2();
+		sdk.identify('customer-42');
+		await settleIo(80);
+		sdk.pageView();
+		await visit();
+		expect(views()[0]).toMatchObject({consent: 'none', viewId: expect.any(String), tabId: expect.any(String)});
+		expect(items().map((i: any) => i.type)).toEqual(['view_end']);
+		expect(items()[0]).toMatchObject({consent: 'none', spans: expect.any(Array)});
+		expect(items()[0]).not.toHaveProperty('maxScroll');
+	});
+
+	test('accepting on the page starts the rest, and sends the held sign-in', async (): Promise<void> => {
+		serve(ASK);
+		b2();
+		sdk.identify('customer-42');
+		await settleIo(80);
+		sdk.pageView();
+		click(addEl('<button id="b0">Before</button>').querySelector('#b0')!);
+		sdk.setJourneyConsent('granted');
+		await visit();
+		expect(items('identify')).toHaveLength(1);
+		expect(items('clicks')[0]).toMatchObject({consent: 'granted'});
+		expect(items('clicks')[0].items.map((c: any) => c.id)).toEqual(['b1']);
+		expect(items('view_end')[0]).toMatchObject({consent: 'granted', maxScroll: expect.any(Number)});
+	});
+
+	test('taking it back unlinks this browser and stops the rest', async (): Promise<void> => {
+		serve(ASK);
+		b2();
+		sdk.setJourneyConsent('granted');
+		await settleIo(80);
+		sdk.pageView();
+		sdk.setJourneyConsent('denied');
+		await visit();
+		expect(items('forget')).toHaveLength(1);
+		expect(items('clicks')).toHaveLength(0);
+	});
+
+	test('a site that does not ask is unchanged', async (): Promise<void> => {
+		serve(ON);
+		b2();
+		await settleIo(80);
+		sdk.pageView();
+		await visit();
+		expect(items('clicks')).toHaveLength(1);
 	});
 });
 

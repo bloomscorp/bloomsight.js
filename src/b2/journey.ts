@@ -38,11 +38,22 @@ export interface IJourneyConfig {
 	scroll: boolean;
 	identity: boolean;
 	honourGpc: boolean;
+	/** Clicks, scrolling and identify() only after `setJourneyConsent('granted')` (0.14.0). */
+	detailNeedsConsent: boolean;
 	privateSelectors: string[];
 }
 
+export type JourneyConsent = 'granted' | 'denied' | null;
+
 interface IView {
 	viewId: string;
+	navigation: INavigation;
+	navType: string;
+	opener: {tabId: string; viewId: string} | null;
+	/** Its page view was sent. Until then (the 2-second dwell) nothing about it is. */
+	recorded: boolean;
+	/** When the tab was on screen, in ms from `startedAt`. */
+	spans: Array<[number, number]>;
 	startedAt: number;
 	visibleMs: number;
 	activeMs: number;
@@ -70,20 +81,27 @@ const OPEN_TTL_MS: number = 15 * 1000;
 const ACTIVE_WINDOW_MS: number = 15 * 1000;
 const TICK_MS: number = 1000;
 export const MAX_CLICKS: number = 200;
+const MAX_SPANS: number = 50;
 const RAGE_MS: number = 800;
 const RAGE_PX: number = 30;
 const FILE_RE: RegExp = /\.(pdf|zip|rar|7z|docx?|xlsx?|pptx?|csv|dmg|exe|apk|mp3|mp4|mov)$/i;
 const CLICKABLE: string = 'a,button,[role="button"],input,select,textarea,label,summary,[data-bs-label]';
 
-const OFF: IJourneyConfig = {enabled: false, clicks: false, scroll: false, identity: false, honourGpc: true, privateSelectors: []};
+const OFF: IJourneyConfig = {enabled: false, clicks: false, scroll: false, identity: false, honourGpc: true, detailNeedsConsent: false, privateSelectors: []};
 
 let cfg: IJourneyConfig = OFF;
 let cfgLoaded: boolean = false;
-let cfgWaiters: Array<() => void> = [];
 let tabId: string = '';
 let opener: {tabId: string; viewId: string} | null = null;
 let firstView: boolean = true;
 let popAt: number = 0;
+let restored: boolean = false;
+let consent: JourneyConsent = null;
+/** The page whose dwell is running while the settings are still loading. */
+let waiting: INavigation | null = null;
+let onRestore: (() => void) | null = null;
+/** The page being left had a recorded view, so it gets a new one if it comes back. */
+let leftRecorded: boolean = false;
 let view: IView | null = null;
 let ticker: ReturnType<typeof setInterval> | null = null;
 let listenersBound: boolean = false;
@@ -93,7 +111,8 @@ function on(target: EventTarget, type: string, fn: EventListener, opts?: AddEven
 	target.addEventListener(type, fn, opts);
 	bound.push([target, type, fn, opts]);
 }
-const pendingIdentify: string[] = [];
+/** The last id given to identify(), sent when it may be: settings known, and consent given if needed. */
+let identity: string = '';
 
 // ── ids ───────────────────────────────────────────────────────────────────────
 
@@ -146,6 +165,7 @@ function adoptConfig(value: Partial<IJourneyConfig> | null | undefined): void {
 		scroll: value!.scroll !== false,
 		identity: value!.identity === true,
 		honourGpc: value!.honourGpc !== false,
+		detailNeedsConsent: value!.detailNeedsConsent === true,
 		privateSelectors: Array.isArray(value!.privateSelectors) ? value!.privateSelectors.filter((s: unknown) => typeof s === 'string') : [],
 	} : OFF;
 	if (cfg.enabled && cfg.honourGpc && gpcOn()) {
@@ -155,9 +175,10 @@ function adoptConfig(value: Partial<IJourneyConfig> | null | undefined): void {
 	cfgLoaded = true;
 	// The tab id is only written once the website collects journeys.
 	if (cfg.enabled && !tabId) resolveTab();
-	for (const w of cfgWaiters.splice(0)) w();
 	if (cfg.enabled) startCollecting();
-	for (const id of pendingIdentify.splice(0)) identifyB2(id);
+	if (waiting) beginView(waiting);
+	waiting = null;
+	sendIdentity();
 }
 
 async function loadConfig(): Promise<void> {
@@ -175,17 +196,35 @@ async function loadConfig(): Promise<void> {
 	adoptConfig(value);
 }
 
-/** Resolves once the config is known, or after `ms` (then journeys stay off for that view). */
-export function whenJourneyConfig(ms: number = 1500): Promise<void> {
-	if (cfgLoaded) return Promise.resolve();
-	return new Promise<void>((resolve): void => {
-		const t = setTimeout(resolve, ms);
-		cfgWaiters.push((): void => { clearTimeout(t); resolve(); });
-	});
+export function journeysOn(): boolean {
+	return cfg.enabled && isTrackingEnabled() && !config?.stopAll && !config?.logOnly;
 }
 
-export function journeysOn(): boolean {
-	return cfg.enabled && isTrackingEnabled() && !config?.stopAll;
+/** Clicks, scrolling and joining devices: only with the visitor's yes, where the site asks for one. */
+function detailOn(): boolean {
+	return !cfg.detailNeedsConsent || consent === 'granted';
+}
+
+/**
+ * The visitor's answer on the site's own banner; `null` = not answered. It
+ * travels with journey data, so blooms.ai can show the two groups apart. Call
+ * it on every page load. Taking a yes back also unlinks this browser from the
+ * person `identify()` joined it to.
+ */
+export function setJourneyConsentB2(answer: JourneyConsent): void {
+	const next: JourneyConsent = answer === 'granted' || answer === 'denied' ? answer : null;
+	const before: JourneyConsent = consent;
+	if (next === before) return;
+	if (before === 'granted' && journeysOn()) {
+		// What was agreed to goes out under that answer; nothing more is added.
+		if (view?.recorded) sendView('hidden', false);
+		if (cfg.identity) enqueue('journey', {...base(), type: 'forget'});
+	}
+	consent = next;
+	if (next === 'granted') {
+		measureScroll();
+		sendIdentity();
+	}
 }
 
 // ── tabs ──────────────────────────────────────────────────────────────────────
@@ -243,26 +282,40 @@ function firstNavType(): string {
 
 // ── views ─────────────────────────────────────────────────────────────────────
 
-/** The journey fields of a page view, and the start of its view. Empty when off. */
+/**
+ * The visitor arrived on a page. Its view starts here, not when the page view
+ * is recorded 2 seconds later: before 0.14.0 those 2 seconds, and clicks made
+ * in them, were counted for the page before. A page left before then was never
+ * recorded, so its view is dropped with it.
+ */
+export function beginView(navigation: INavigation): void {
+	if (!cfgLoaded) { waiting = navigation; return; }
+	if (!journeysOn() || view?.navigation === navigation) return;
+	endView('next_view', navigation.at);
+	view = {
+		viewId: journeyId(), navigation, recorded: false,
+		navType: restored ? 'bfcache' : firstView ? firstNavType() : (navigation.at - popAt < 1500 ? 'pop' : 'push'),
+		opener: firstView ? opener : null,
+		startedAt: navigation.at, visibleMs: 0, activeMs: 0,
+		visibleSince: document.visibilityState === 'visible' ? navigation.at : 0, spans: [],
+		lastActivity: Date.now(), maxScroll: 0, scrollAt: {}, clicks: [], clicksSent: 0, exit: null,
+	};
+	restored = false;
+	measureScroll();
+}
+
+/** The journey fields of a page view now being recorded. Empty when off. */
 export function journeyPageViewFields(navigation: INavigation): Record<string, string> {
 	if (!journeysOn()) return {};
-	endView('next_view');
-	const viewId: string = journeyId();
-	const navType: string = firstView ? firstNavType() : (Date.now() - popAt < 1500 ? 'pop' : 'push');
-	const now: number = Date.now();
-	view = {
-		viewId, startedAt: navigation.at, visibleMs: 0, activeMs: 0,
-		visibleSince: document.visibilityState === 'visible' ? Math.max(navigation.at, now - 60000) : 0,
-		lastActivity: now, maxScroll: 0, scrollAt: {}, clicks: [], clicksSent: 0, exit: null,
-	};
-	const fields: Record<string, string> = {viewId, tabId, navType};
-	if (firstView && opener) {
-		fields['openerTabId'] = opener.tabId;
-		if (opener.viewId) fields['openerViewId'] = opener.viewId;
-	}
+	beginView(navigation);
+	if (!view) return {};
+	view.recorded = true;
+	const from = view.opener || (firstView ? opener : null);
 	firstView = false;
-	measureScroll();
-	return fields;
+	return {
+		viewId: view.viewId, tabId, navType: view.navType, consent: consent ?? 'none',
+		...(from ? {openerTabId: from.tabId, ...(from.viewId ? {openerViewId: from.viewId} : {})} : {}),
+	};
 }
 
 /** The view and tab an event happened in. */
@@ -277,43 +330,52 @@ function base(): {property: string; userId: string; sessionId: string} {
 
 function settleVisible(now: number): void {
 	if (!view || !view.visibleSince) return;
-	view.visibleMs += Math.max(0, now - view.visibleSince);
+	const from: number = view.visibleSince - view.startedAt;
+	const to: number = now - view.startedAt;
+	if (to > from) {
+		view.visibleMs += to - from;
+		const last = view.spans[view.spans.length - 1];
+		if (last && from - last[1] < 1000) last[1] = to;
+		else if (view.spans.length < MAX_SPANS) view.spans.push([from, to]);
+	}
 	view.visibleSince = document.visibilityState === 'visible' ? now : 0;
 }
 
 /** Sends what this view has. `final` ends it; otherwise (page hidden) it may continue. */
-function sendView(endedBy: string, final: boolean): void {
+function sendView(endedBy: string, final: boolean, now: number = Date.now()): void {
 	if (!view) return;
-	const now: number = Date.now();
+	const detail: boolean = detailOn();
 	settleVisible(now);
-	const exit = view.exit && now - view.exit.at < 5000 ? view.exit : null;
+	// Still on the site: whatever was opened beside it, this view ended with the next page.
+	const exit = endedBy !== 'next_view' && view.exit && now - view.exit.at < 5000 ? view.exit : null;
 	const how: string = exit ? exit.endedBy : endedBy;
-	const b = base();
+	const b = {...base(), consent: consent ?? 'none'};
 	enqueue('journey', {
 		...b, type: 'view_end', viewId: view.viewId, tabId,
 		visibleMs: Math.round(view.visibleMs), activeMs: Math.round(Math.min(view.activeMs, view.visibleMs)),
-		endedBy: how, at: new Date(now).toISOString(),
-		...(cfg.scroll ? {maxScroll: Math.round(view.maxScroll)} : {}),
+		endedBy: how, at: new Date(now).toISOString(), spans: view.spans.map((s) => [...s]),
+		...(cfg.scroll && detail ? {maxScroll: Math.round(view.maxScroll)} : {}),
 		...(exit ? {outbound: {host: exit.host, path: exit.path}} : {}),
 	});
-	if (cfg.scroll && Object.keys(view.scrollAt).length) {
+	if (cfg.scroll && detail && Object.keys(view.scrollAt).length) {
 		enqueue('journey', {...b, type: 'scroll', viewId: view.viewId, maxScroll: Math.round(view.maxScroll), at: {...view.scrollAt}});
 	}
-	if (cfg.clicks && view.clicks.length > view.clicksSent) {
+	if (cfg.clicks && detail && view.clicks.length > view.clicksSent) {
 		enqueue('journey', {...b, type: 'clicks', viewId: view.viewId, items: view.clicks.slice(view.clicksSent)});
 		view.clicksSent = view.clicks.length;
 	}
 	if (final) view = null;
 }
 
-function endView(endedBy: string): void {
-	if (view) sendView(endedBy, true);
+function endView(endedBy: string, at: number = Date.now()): void {
+	if (view?.recorded) sendView(endedBy, true, Math.max(at, view.startedAt));
+	view = null;
 }
 
 // ── listeners ─────────────────────────────────────────────────────────────────
 
 function measureScroll(): void {
-	if (!view || !cfg.scroll) return;
+	if (!view || !cfg.scroll || !detailOn()) return;
 	const doc: HTMLElement = document.documentElement;
 	const height: number = Math.max(doc.scrollHeight, document.body?.scrollHeight || 0);
 	const seen: number = (window.scrollY || doc.scrollTop || 0) + (window.innerHeight || doc.clientHeight || 0);
@@ -348,26 +410,29 @@ function shortPath(el: Element): string {
 
 function onClick(e: MouseEvent): void {
 	if (!journeysOn() || !view || !(e.target instanceof Element)) return;
-	const el: Element = e.target.closest(CLICKABLE) || e.target;
+	const control: Element | null = e.target.closest(CLICKABLE);
+	const el: Element = control || e.target;
 	if (isPrivate(el)) return;
 	const tag: string = el.tagName.toLowerCase();
 	const anchor: HTMLAnchorElement | null = el.closest('a');
 	const now: number = Date.now();
 
+	// Right click: perhaps "open in new tab", never a click on the page.
+	const menu: boolean = e.button === 2;
 	if (anchor?.href) {
 		try {
 			const u: URL = new URL(anchor.href, location.href);
 			const download: boolean = anchor.hasAttribute('download') || FILE_RE.test(u.pathname);
-			if (download || (u.host && u.host !== location.host && /^https?:$/.test(u.protocol))) {
+			if (!menu && (download || (u.host && u.host !== location.host && /^https?:$/.test(u.protocol)))) {
 				view.exit = {endedBy: download ? 'download' : 'outbound', host: u.host.toLowerCase(), path: maskText(u.pathname, 200), at: now};
 			}
 			// A new tab of this site: tell it who opened it.
-			const newTab: boolean = anchor.target === '_blank' || e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1;
+			const newTab: boolean = anchor.target === '_blank' || e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1 || menu;
 			if (newTab && u.host === location.host) storeInLocalStore(OPEN_KEY, JSON.stringify({tabId, viewId: view.viewId, href: u.href, at: now}));
 		} catch { /* not a URL */ }
 	}
 
-	if (!cfg.clicks || view.clicks.length >= MAX_CLICKS) return;
+	if (menu || !cfg.clicks || !detailOn() || view.clicks.length >= MAX_CLICKS) return;
 	const isField: boolean = tag === 'input' || tag === 'textarea' || tag === 'select';
 	const x: number = window.innerWidth ? e.clientX / window.innerWidth : 0;
 	const y: number = window.innerHeight ? e.clientY / window.innerHeight : 0;
@@ -375,7 +440,8 @@ function onClick(e: MouseEvent): void {
 	const t: number = now - view.startedAt;
 	const rage: boolean = recent.length === 2 && recent.every((c: IClick) => t - c.t < RAGE_MS * 2
 		&& Math.abs(c.x - x) * (window.innerWidth || 1) < RAGE_PX && Math.abs(c.y - y) * (window.innerHeight || 1) < RAGE_PX);
-	const label: string = isField ? '' : maskText(el.getAttribute('data-bs-label') || el.getAttribute('aria-label') || (el as HTMLElement).innerText || el.textContent || '', 60);
+	// Only a control has a label. Plain page text can be a name or an address, so it is never kept.
+	const label: string = isField || !control ? '' : maskText(el.getAttribute('data-bs-label') || el.getAttribute('aria-label') || (el as HTMLElement).innerText || el.textContent || '', 60);
 	view.clicks.push({
 		t, el: tag, path: shortPath(el), x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000,
 		...(el.id ? {id: el.id.slice(0, 60)} : {}),
@@ -400,7 +466,7 @@ function onVisibility(): void {
 	const now: number = Date.now();
 	if (document.visibilityState === 'hidden') {
 		settleVisible(now);
-		if (journeysOn()) sendView('hidden', false);
+		if (journeysOn() && view.recorded) sendView('hidden', false);
 	} else {
 		view.visibleSince = now;
 		view.lastActivity = now;
@@ -418,14 +484,18 @@ function startCollecting(): void {
 	on(window, 'popstate', (): void => { popAt = Date.now(); });
 	on(document, 'visibilitychange', onVisibility);
 	// The view's end goes out in the same beacon as anything else waiting.
-	on(window, 'pagehide', (): void => { if (journeysOn() && view) { endView('pagehide'); flushWithBeacon(); } });
+	on(window, 'pagehide', (): void => { leftRecorded = view?.recorded === true; if (journeysOn() && view) { endView('pagehide'); flushWithBeacon(); } });
+	// The browser's Back button can bring a page back whole, with no load and no navigation.
+	on(window, 'pageshow', ((e: PageTransitionEvent): void => { if (e.persisted && leftRecorded && journeysOn()) { restored = true; onRestore?.(); } }) as EventListener);
 	ticker = setInterval(tick, TICK_MS);
 }
 
 // ── start-up and identify ─────────────────────────────────────────────────────
 
-export function initJourneyB2(): void {
+/** `onPageRestored` records a page view when the browser brings the page back from its cache. */
+export function initJourneyB2(onPageRestored?: () => void): void {
 	if (!isBrowser()) return;
+	onRestore = onPageRestored ?? null;
 	loadConfig().catch((): void => adoptConfig(null));
 }
 
@@ -440,19 +510,24 @@ export function identifyB2(id: string): void {
 		debugLog('identify: refused — pass an opaque id, not an email or phone number');
 		return;
 	}
-	if (!cfgLoaded) { pendingIdentify.push(raw); return; }
-	if (!journeysOn() || !cfg.identity) return;
-	enqueue('journey', {...base(), type: 'identify', id: raw});
+	identity = raw;
+	sendIdentity();
+}
+
+function sendIdentity(): void {
+	if (!identity || !cfgLoaded || !journeysOn() || !cfg.identity || !detailOn()) return;
+	enqueue('journey', {...base(), type: 'identify', id: identity, consent: consent ?? 'none'});
+	identity = '';
 }
 
 /** Test seam. */
 export function resetJourneyForTests(): void {
-	cfg = OFF; cfgLoaded = false; cfgWaiters = []; tabId = ''; opener = null; firstView = true; popAt = 0; view = null;
+	cfg = OFF; cfgLoaded = false; tabId = ''; opener = null; firstView = true; popAt = 0; view = null;
 	if (ticker) clearInterval(ticker);
 	ticker = null; listenersBound = false;
 	for (const [t, type, fn, opts] of bound.splice(0)) t.removeEventListener(type, fn, opts);
 	try { channel?.close(); } catch { /* */ }
-	channel = null; pendingIdentify.length = 0;
+	channel = null; identity = ''; consent = null; waiting = null; restored = false; onRestore = null; leftRecorded = false;
 }
 
 /** Test seam: the view on screen. */
