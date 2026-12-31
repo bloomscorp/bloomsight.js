@@ -1,3 +1,12 @@
+
+
+# [0.14.0](https://github.com/bloomscorp/bloomsight.js/compare/v0.13.0...v0.14.0) (2026-12-31)
+
+
+### Features
+
+* visitor journeys — consent, on-screen spans, views that start with the navigation ([e80f0f6](https://github.com/bloomscorp/bloomsight.js/commit/e80f0f60b1ddad98b5ad1cb46c5382a3b5049026))
+
 ## What changed in 0.14.0
 
 👣 Visitor journeys, round 2 (blooms.ai documentation/bloomsight/journeys.md §20). Nothing changes for a
